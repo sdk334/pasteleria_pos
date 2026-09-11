@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generador de Licencias — Rosticería POS</title>
+    <meta name="description" content="Portal independiente para generación criptográfica de códigos de activación offline de Rosticería POS por Hardware Fingerprint.">
+    <link rel="stylesheet" href="css/estilos.css">
+</head>
+
+<body>
+
+    <div class="contenedor-app">
+
+        <!-- ENCABEZADO PRINCIPAL -->
+        <header class="encabezado-principal">
+            <div class="icono-badge">🍗</div>
+            <h1 class="titulo-app">Generador de Licencias POS</h1>
+            <p class="subtitulo-app">
+                Emisión criptográfica de códigos de activación seguros para tabletas y terminales de Rosticería POS.
+            </p>
+            <span class="etiqueta-offline">🔒 100% Offline &middot; Sin conexión requerida</span>
+        </header>
+
+        <!-- TARJETA DEL FORMULARIO DE GENERACIÓN -->
+        <section class="tarjeta-panel" id="seccion-formulario">
+            <h2 class="titulo-seccion">
+                <span>⚡</span> Emitir Nueva Licencia
+            </h2>
+
+            <div class="cuadricula-form">
+
+                <!-- 1. Hardware ID -->
+                <div class="campo-form ancho-completo">
+                    <label for="input-hwid">
+                        <span>ID de Hardware (Fingerprint de la Tablet)</span>
+                        <span class="badge-ayuda">Proporcionado por la app en la tableta</span>
+                    </label>
+                    <div class="input-con-boton">
+                        <input type="text" id="input-hwid" class="input-moderno input-hwid"
+                            placeholder="RPOS-XXXX-XXXX-XXXX-XXXX" maxlength="24" autocomplete="off" spellcheck="false">
+                        <button type="button" class="btn-pegar" id="btn-pegar-hwid" title="Pegar desde el portapapeles">
+                            📋 Pegar
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 2. Nombre del Cliente / Sucursal -->
+                <div class="campo-form">
+                    <label for="input-cliente">
+                        <span>Cliente / Sucursal</span>
+                        <span class="badge-ayuda">Opcional para registro</span>
+                    </label>
+                    <input type="text" id="input-cliente" class="input-moderno"
+                        placeholder="Ej. Sucursal Centro - Caja 1">
+                </div>
+
+                <!-- 3. Tipo de Licencia / Vigencia -->
+                <div class="campo-form">
+                    <label for="select-tipo">
+                        <span>Modalidad de Licencia</span>
+                    </label>
+                    <select id="select-tipo" class="select-moderno">
+                        <option value="PERPETUA" selected>Licencia Perpetua (De por vida / Ilimitada)</option>
+                        <option value="DEMO_30">Licencia Demo (30 Días)</option>
+                        <option value="MESES_3">3 Meses (Trimestral)</option>
+                        <option value="MESES_6">6 Meses (Semestral)</option>
+                        <option value="ANIO_1">1 Año (365 Días)</option>
+                        <option value="PERSONALIZADA">Fecha Personalizada...</option>
+                    </select>
+                </div>
+
+                <!-- 4. Fecha de Expiración (visible si es temporal o personalizada) -->
+                <div class="campo-form" id="contenedor-fecha-exp" style="display: none;">
+                    <label for="input-fecha-exp">
+                        <span>Fecha Límite de Activación</span>
+                        <span class="badge-ayuda">Formato: AAAA-MM-DD</span>
+                    </label>
+                    <input type="date" id="input-fecha-exp" class="input-moderno">
+                </div>
+
+            </div>
+
+            <!-- Botón Generar -->
+            <button type="button" class="btn-generar" id="btn-generar">
+                <span>🔐</span> Generar Código de Activación
+            </button>
+        </section>
+
+        <!-- TARJETA DE RESULTADO GENERADO -->
+        <section class="tarjeta-panel card-resultado oculto" id="card-resultado">
+            <h2 class="titulo-seccion">
+                <span>🎉</span> Código de Activación Generado
+            </h2>
+
+            <div class="bloque-codigo-contenedor">
+                <span class="codigo-clave" id="txt-codigo-generado">RPOS-PERM-XXXX-XXXX-XXXX-XXXX</span>
+                <div class="acciones-resultado">
+                    <button type="button" class="btn-accion-res btn-copiar" id="btn-copiar-codigo">
+                        📋 Copiar Código
+                    </button>
+                    <a href="#" target="_blank" class="btn-accion-res btn-whatsapp" id="btn-whatsapp">
+                        💬 Enviar por WhatsApp
+                    </a>
+                </div>
+            </div>
+
+            <!-- Resumen de Licencia -->
+            <div class="resumen-licencia">
+                <div class="item-resumen">
+                    <span>Cliente</span>
+                    <strong id="res-cliente">--</strong>
+                </div>
+                <div class="item-resumen">
+                    <span>Hardware ID</span>
+                    <strong id="res-hwid">--</strong>
+                </div>
+                <div class="item-resumen">
+                    <span>Tipo</span>
+                    <strong id="res-tipo">--</strong>
+                </div>
+                <div class="item-resumen">
+                    <span>Vigencia</span>
+                    <strong id="res-exp">--</strong>
+                </div>
+            </div>
+        </section>
+
+        <!-- TARJETA HISTORIAL DE LICENCIAS -->
+        <section class="tarjeta-panel" id="seccion-historial">
+            <div class="cabecera-historial">
+                <h2 class="titulo-seccion" style="border: none; margin: 0; padding: 0;">
+                    <span>📜</span> Historial de Licencias Generadas
+                </h2>
+                <div style="display: flex; gap: 0.5rem; align-items: center;">
+                    <input type="text" id="buscar-historial" class="input-moderno busqueda-historial"
+                        placeholder="Buscar por cliente, HWID o código...">
+                    <button type="button" class="btn-secundario-peligro" id="btn-limpiar-historial"
+                        title="Borrar historial local">
+                        Vaciar
+                    </button>
+                </div>
+            </div>
+
+            <div class="tabla-scroll">
+                <table class="tabla-historial">
+                    <thead>
+                        <tr>
+                            <th>Cliente / Negocio</th>
+                            <th>ID Hardware</th>
+                            <th>Código Emitido</th>
+                            <th>Tipo</th>
+                            <th>Vigencia</th>
+                            <th>Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody id="cuerpo-historial">
+                        <!-- Generado por JavaScript -->
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+    </div>
+
+    <footer class="pie-pagina">
+        Sistema de Licenciamiento Seguro &middot; Rosticería POS &copy; 2026. Todas las firmas criptográficas se calculan localmente mediante HMAC-SHA256.
+    </footer>
+
+    <script src="js/generador.js"></script>
+</body>
+
+</html>

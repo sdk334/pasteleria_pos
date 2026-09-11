@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.RosticeriaPOS" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@color/color_fondo</item>
+        <item name="android:navigationBarColor">@color/color_fondo</item>
+        <item name="android:windowBackground">@color/color_fondo</item>
+    </style>
+</resources>

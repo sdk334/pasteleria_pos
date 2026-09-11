@@ -1,0 +1,3012 @@
+/**
+ * app.js — Controlador principal del Sistema POS para Rosticería.
+ * Lógica de negocio, interfaz de usuario táctil, modales y comunicación nativa.
+ */
+
+let metodoPagoSeleccionado = 'EFECTIVO';
+let temporizadorInactividad = null;
+const TIEMPO_INACTIVIDAD_MS = 3 * 60 * 1000; // 3 minutos (RF-43)
+
+document.addEventListener('DOMContentLoaded', async () => {
+    inicializarTecladoPin();
+    configurarEventosInactividad();
+    inicializarSelectorCategorias();
+    configurarInputsActivacion();
+    const cachedLogo = localStorage.getItem('rosticeria_pos_logo');
+    if (cachedLogo) {
+        aplicarLogoLogin(cachedLogo);
+    }
+    await cargarConfiguracionGeneral();
+    await verificarLicenciaInicial();
+});
+
+// ----------------------------------------------------
+// 1. CONTROL DE ACCESO POR PIN (RF-34, RF-39, RNF-16, RNF-17)
+// ----------------------------------------------------
+function inicializarTecladoPin() {
+    const botones = document.querySelectorAll('.teclado-pin .btn-num');
+    botones.forEach(btn => {
+        const accion = (e) => {
+            if (e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+            const digito = btn.getAttribute('data-digito');
+            if (Estado.pinBuffer.length < 4) {
+                Estado.pinBuffer += digito;
+                actualizarIndicadorPin();
+                if (Estado.pinBuffer.length === 4) {
+                    procesarAutenticacionPin(Estado.pinBuffer);
+                }
+            }
+        };
+
+        btn.addEventListener('pointerdown', accion);
+        btn.addEventListener('click', (e) => e.preventDefault());
+    });
+
+    const borrarAccion = (e) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        if (Estado.pinBuffer.length > 0) {
+            Estado.pinBuffer = Estado.pinBuffer.slice(0, -1);
+            actualizarIndicadorPin();
+        }
+    };
+
+    const limpiarAccion = (e) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        Estado.pinBuffer = '';
+        actualizarIndicadorPin();
+    };
+
+    const btnBorrar = document.getElementById('btn-borrar-pin');
+    btnBorrar?.addEventListener('pointerdown', borrarAccion);
+    btnBorrar?.addEventListener('click', (e) => e.preventDefault());
+
+    const btnLimpiar = document.getElementById('btn-limpiar-pin');
+    btnLimpiar?.addEventListener('pointerdown', limpiarAccion);
+    btnLimpiar?.addEventListener('click', (e) => e.preventDefault());
+
+    // Soporte para teclado físico o entrada rápida por tecla
+    window.addEventListener('keydown', (e) => {
+        const pantallaAcceso = document.getElementById('pantalla-acceso');
+        if (pantallaAcceso && pantallaAcceso.classList.contains('activa')) {
+            if (e.key >= '0' && e.key <= '9') {
+                if (Estado.pinBuffer.length < 4) {
+                    Estado.pinBuffer += e.key;
+                    actualizarIndicadorPin();
+                    if (Estado.pinBuffer.length === 4) {
+                        procesarAutenticacionPin(Estado.pinBuffer);
+                    }
+                }
+            } else if (e.key === 'Backspace') {
+                borrarAccion();
+            } else if (e.key === 'Escape' || e.key === 'Delete') {
+                limpiarAccion();
+            }
+        }
+    });
+}
+
+// Atajo para botones de demo
+window.usarPinDemo = function(pin) {
+    Estado.pinBuffer = pin;
+    actualizarIndicadorPin();
+    procesarAutenticacionPin(pin);
+};
+
+function actualizarIndicadorPin() {
+    const puntos = document.querySelectorAll('#indicador-pin .punto-pin');
+    puntos.forEach((p, idx) => {
+        if (idx < Estado.pinBuffer.length) {
+            p.classList.add('lleno');
+        } else {
+            p.classList.remove('lleno');
+        }
+    });
+}
+
+async function procesarAutenticacionPin(pin) {
+    console.log('[Auth] Validando PIN:', pin);
+    const errBox = document.getElementById('mensaje-error-pin');
+    const lockBox = document.getElementById('contador-bloqueo');
+    errBox.classList.add('oculto');
+
+    try {
+        const respuesta = await Puente.invocar('autenticarPin', pin);
+        console.log('[Auth] Respuesta:', respuesta);
+        if (respuesta && respuesta.exito) {
+            Estado.usuario = respuesta.usuario;
+            Estado.pinBuffer = '';
+            actualizarIndicadorPin();
+            await iniciarSesionUsuario();
+        } else {
+            Estado.pinBuffer = '';
+            actualizarIndicadorPin();
+            if (respuesta && respuesta.bloqueado) {
+                iniciarConteoBloqueo(respuesta.tiempoBloqueo || 30);
+            } else {
+                errBox.textContent = (respuesta && respuesta.mensaje) || 'PIN incorrecto o no encontrado.';
+                errBox.classList.remove('oculto');
+                setTimeout(() => errBox.classList.add('oculto'), 3500);
+            }
+        }
+    } catch (e) {
+        console.error('[Auth] Error procesando PIN:', e);
+        Estado.pinBuffer = '';
+        actualizarIndicadorPin();
+        errBox.textContent = 'Error de comunicación: ' + (e.message || e);
+        errBox.classList.remove('oculto');
+        setTimeout(() => errBox.classList.add('oculto'), 3500);
+    }
+}
+
+function iniciarConteoBloqueo(segundos) {
+    const lockBox = document.getElementById('contador-bloqueo');
+    lockBox.classList.remove('oculto');
+    let restante = segundos;
+
+    const intervalo = setInterval(() => {
+        lockBox.textContent = `Demasiados intentos fallidos. Espere ${restante}s...`;
+        restante--;
+        if (restante < 0) {
+            clearInterval(intervalo);
+            lockBox.classList.add('oculto');
+        }
+    }, 1000);
+}
+
+// ----------------------------------------------------
+// 2. SESIÓN Y CONTROL DE TURNOS
+// ----------------------------------------------------
+async function verificarSesionInicial() {
+    try {
+        const res = await Puente.invocar('obtenerSesion');
+        if (res && res.autenticado && res.usuario) {
+            Estado.usuario = res.usuario;
+            await iniciarSesionUsuario();
+        }
+    } catch (e) {
+        console.error('Error al verificar sesión inicial:', e);
+    }
+}
+
+async function iniciarSesionUsuario() {
+    try {
+        console.log('[Sesion] Iniciando sesión para:', Estado.usuario);
+        document.getElementById('lbl-nombre-usuario').textContent = Estado.usuario.nombre;
+        document.getElementById('lbl-rol-usuario').textContent = Estado.usuario.rol;
+
+        // Aplicar permisos visuales según rol (RF-36)
+        const esAdmin = Estado.usuario.rol === 'ADMINISTRADOR';
+        document.querySelectorAll('.admin-only').forEach(el => {
+            el.style.display = esAdmin ? 'inline-flex' : 'none';
+        });
+
+        // Cargar configuración de negocio
+        await cargarConfiguracionGeneral();
+
+        // Mostrar pantalla principal y ocultar pantalla de PIN
+        mostrarPantallaPrincipal();
+
+        // Comprobar turno activo (RF-16, RF-17, RF-42)
+        const turnoRes = await Puente.invocar('obtenerTurnoActivo');
+        console.log('[Sesion] Turno activo:', turnoRes);
+        if (turnoRes && turnoRes.existe) {
+            Estado.turno = turnoRes;
+            actualizarInsigniaTurno(turnoRes);
+        } else {
+            Estado.turno = null;
+            actualizarInsigniaTurno(null);
+            if (Estado.usuario.rol === 'CAJERO') {
+                mostrarModalAperturaTurno();
+            }
+        }
+
+        // Cargar catálogo de productos
+        await cargarCatalogo();
+        reiniciarTemporizadorInactividad();
+    } catch (err) {
+        console.error('[Sesion] Error en iniciarSesionUsuario:', err);
+        mostrarNotificacion('Error iniciando sesión: ' + (err.message || err), 'error');
+    }
+}
+
+function calcularHorasTurno(fechaAperturaStr) {
+    if (!fechaAperturaStr) return 0;
+    const str = fechaAperturaStr.includes('T') ? fechaAperturaStr : fechaAperturaStr.replace(' ', 'T');
+    const aperturaMs = Date.parse(str);
+    if (isNaN(aperturaMs)) return 0;
+    return (Date.now() - aperturaMs) / (1000 * 60 * 60);
+}
+
+function turnoExcede24Horas(turno) {
+    if (!turno || (!turno.id && !turno.existe)) return false;
+    if (turno.masDe24Horas === true) return true;
+    const horas = calcularHorasTurno(turno.fechaApertura);
+    return horas >= 24.0;
+}
+
+function solicitarCierreTurno() {
+    cerrarModales();
+    if (Estado.usuario && Estado.usuario.rol === 'ADMINISTRADOR') {
+        if (Estado.turno && Estado.turno.existe) {
+            abrirModalCierreAdministrativo();
+        } else {
+            mostrarModalAperturaTurno();
+        }
+    } else {
+        mostrarNotificacion('El corte de caja y cierre de turno debe ser realizado por el Administrador.', 'alerta');
+    }
+}
+window.solicitarCierreTurno = solicitarCierreTurno;
+window.solicitarRealizarCorte = solicitarCierreTurno;
+
+function mostrarModalTurnoExcedido24h() {
+    const fechaApertura = (Estado.turno && Estado.turno.fechaApertura) || '--';
+    const horas = calcularHorasTurno(fechaApertura);
+    const lblFecha = document.getElementById('lbl-alerta-24h-fecha');
+    if (lblFecha) {
+        lblFecha.textContent = `${fechaApertura} (${horas.toFixed(1)} horas transcurridas)`;
+    }
+    document.getElementById('modal-alerta-turno-24h')?.classList.remove('oculto');
+}
+
+function actualizarInsigniaTurno(turno) {
+    const insignia = document.getElementById('insignia-turno');
+    const lblEstado = document.getElementById('lbl-estado-turno');
+    const banner24h = document.getElementById('banner-alerta-turno-24h');
+    const txtDetalle = document.getElementById('txt-detalle-alerta-24h');
+    if (!insignia) return;
+
+    if (turno && (turno.id || turno.existe)) {
+        const esExcedido = turnoExcede24Horas(turno);
+        const horas = calcularHorasTurno(turno.fechaApertura);
+
+        if (esExcedido) {
+            insignia.className = 'insignia-turno turno-alerta-24h';
+            const texto = '⚠️ TURNO > 24H (CERRAR)';
+            if (lblEstado) lblEstado.textContent = texto;
+            if (banner24h) {
+                banner24h.classList.remove('oculto');
+                if (txtDetalle) {
+                    txtDetalle.textContent = `Turno abierto el ${turno.fechaApertura || '--'} (${horas.toFixed(1)} hrs activas). Es obligatorio realizar el corte y cierre de caja para poder recibir y cobrar órdenes.`;
+                }
+            }
+        } else {
+            insignia.className = 'insignia-turno turno-abierto';
+            const texto = 'TURNO DE CAJA ACTIVO';
+            if (lblEstado) lblEstado.textContent = texto;
+            if (banner24h) banner24h.classList.add('oculto');
+        }
+    } else {
+        insignia.className = 'insignia-turno turno-cerrado';
+        const texto = 'TURNO CERRADO';
+        if (lblEstado) lblEstado.textContent = texto;
+        if (banner24h) banner24h.classList.add('oculto');
+    }
+}
+
+function mostrarPantallaPrincipal() {
+    document.getElementById('pantalla-acceso').classList.remove('activa');
+    document.getElementById('pantalla-acceso').classList.add('oculto');
+    document.getElementById('pantalla-principal').classList.remove('oculto');
+    document.getElementById('pantalla-principal').classList.add('activa');
+    navegarA('ventas');
+}
+
+function alPulsarInsigniaTurno() {
+    if (!Estado.turno || !Estado.turno.existe) {
+        mostrarModalAperturaTurno();
+    } else if (turnoExcede24Horas(Estado.turno)) {
+        if (Estado.usuario && Estado.usuario.rol === 'ADMINISTRADOR') {
+            abrirModalCierreAdministrativo();
+        } else {
+            mostrarModalTurnoExcedido24h();
+        }
+    } else {
+        if (Estado.usuario && Estado.usuario.rol === 'ADMINISTRADOR') {
+            navegarA('corte');
+        } else {
+            mostrarNotificacion(`Turno activo iniciado el ${Estado.turno.fechaApertura || '--'}. El corte de caja lo realiza el Administrador.`, 'info');
+        }
+    }
+}
+
+function cancelarAperturaTurno() {
+    document.getElementById('modal-apertura-turno').classList.add('oculto');
+    // Solo si es cajero y no tiene turno debe bloquear sesión
+    if (Estado.usuario && Estado.usuario.rol === 'CAJERO' && (!Estado.turno || !Estado.turno.existe)) {
+        bloquearSesion();
+    }
+}
+
+function solicitarSalirSesion() {
+    bloquearSesion();
+}
+window.solicitarSalirSesion = solicitarSalirSesion;
+
+
+function bloquearSesion() {
+    document.querySelectorAll('.modal-fondo').forEach(m => m.classList.add('oculto'));
+    document.getElementById('pantalla-principal').classList.remove('activa');
+    document.getElementById('pantalla-principal').classList.add('oculto');
+    document.getElementById('pantalla-acceso').classList.remove('oculto');
+    document.getElementById('pantalla-acceso').classList.add('activa');
+    Estado.pinBuffer = '';
+    actualizarIndicadorPin();
+}
+
+function configurarEventosInactividad() {
+    ['touchstart', 'pointerdown', 'click', 'keydown'].forEach(evt => {
+        window.addEventListener(evt, () => reiniciarTemporizadorInactividad(), { passive: true });
+    });
+}
+
+function reiniciarTemporizadorInactividad() {
+    if (temporizadorInactividad) clearTimeout(temporizadorInactividad);
+    temporizadorInactividad = setTimeout(() => {
+        if (Estado.usuario) {
+            bloquearSesion();
+            mostrarNotificacion('Sesión bloqueada por inactividad.');
+        }
+    }, TIEMPO_INACTIVIDAD_MS);
+}
+
+// ----------------------------------------------------
+// 3. APERTURA Y CIERRE DE TURNO (RF-16, RF-21)
+// ----------------------------------------------------
+function mostrarModalAperturaTurno() {
+    document.getElementById('modal-apertura-turno').classList.remove('oculto');
+}
+
+async function confirmarAperturaTurno() {
+    const input = document.getElementById('txt-monto-apertura');
+    const monto = parseFloat(input.value) || 0;
+    if (monto < 0) {
+        mostrarNotificacion('Monto inicial inválido.', 'error');
+        return;
+    }
+
+    try {
+        const res = await Puente.invocar('abrirTurno', monto);
+        if (res.exito) {
+            document.getElementById('modal-apertura-turno').classList.add('oculto');
+            const turnoRes = await Puente.invocar('obtenerTurnoActivo');
+            Estado.turno = turnoRes;
+            actualizarInsigniaTurno(turnoRes);
+            if (Estado.vistaActual === 'corte') {
+                actualizarInfoTurnoCorte();
+                await cargarListaTurnosCorte();
+                await cargarTablaTurnosCorte();
+            } else {
+                mostrarPantallaPrincipal();
+            }
+            mostrarNotificacion(res.mensaje || 'Turno iniciado con éxito', 'exito');
+        } else {
+            mostrarNotificacion(res.mensaje, 'error');
+        }
+    } catch (e) {
+        mostrarNotificacion('Error al abrir turno', 'error');
+    }
+}
+
+function abrirModalCierreCiego() {
+    const input = document.getElementById('txt-efectivo-contado-cierre');
+    if (input) {
+        input.value = '';
+        setTimeout(() => input.focus(), 150);
+    }
+    document.getElementById('modal-cierre-ciego').classList.remove('oculto');
+}
+
+function agregarMontoCierre(monto) {
+    const input = document.getElementById('txt-efectivo-contado-cierre');
+    if (!input) return;
+    const actual = parseFloat(input.value) || 0;
+    input.value = (actual + monto).toFixed(2);
+}
+
+async function confirmarCierreCiego() {
+    const input = document.getElementById('txt-efectivo-contado-cierre');
+    if (!input || input.value.trim() === '') {
+        mostrarNotificacion('Debe capturar el efectivo en caja.', 'error');
+        return;
+    }
+
+    const btnConfirmar = document.getElementById('btn-confirmar-cierre-ciego');
+    if (btnConfirmar) {
+        btnConfirmar.disabled = true;
+        btnConfirmar.innerHTML = '⏳ Concluyendo...';
+    }
+
+    const contado = parseFloat(input.value) || 0;
+    try {
+        const res = await Puente.invocar('cerrarTurnoCiego', contado);
+        if (res.exito) {
+            cerrarModales();
+            Estado.usuario = null;
+            Estado.turno = null;
+            actualizarInsigniaTurno(null);
+            Estado.vaciarCarrito();
+            actualizarInterfazCarrito();
+            bloquearSesion();
+            mostrarNotificacion(res.mensaje, 'exito');
+        } else {
+            mostrarNotificacion(res.mensaje, 'error');
+        }
+    } catch (e) {
+        mostrarNotificacion('Error al cerrar turno', 'error');
+    } finally {
+        if (btnConfirmar) {
+            btnConfirmar.disabled = false;
+            btnConfirmar.innerHTML = '🔒 Confirmar Cierre de Turno';
+        }
+    }
+}
+
+// ----------------------------------------------------
+// CIERRE DE TURNO ADMINISTRATIVO (RF-22 a RF-26)
+// ----------------------------------------------------
+let cierreAdminEsperadoActual = 0;
+
+async function abrirModalCierreAdministrativo() {
+    const modal = document.getElementById('modal-cierre-administrativo');
+    if (!modal) return;
+
+    const lblCajero = document.getElementById('lbl-cierre-admin-cajero');
+    const lblApertura = document.getElementById('lbl-cierre-admin-apertura');
+    const lblVentasEfvo = document.getElementById('lbl-cierre-admin-ventas-efvo');
+    const lblGastos = document.getElementById('lbl-cierre-admin-gastos');
+    const lblEsperado = document.getElementById('lbl-cierre-admin-esperado');
+    const txtContado = document.getElementById('txt-efectivo-contado-admin');
+
+    const cajeroNombre = (Estado.turno && (Estado.turno.cajeroNombre || Estado.turno.cajero)) || 'Cajero Principal';
+    const apertura = (Estado.turno && Estado.turno.montoApertura) || 0;
+
+    if (lblCajero) lblCajero.textContent = cajeroNombre;
+    if (lblApertura) lblApertura.textContent = `$${apertura.toFixed(2)}`;
+
+    try {
+        const fecha = Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
+        const corte = await Puente.invocar('obtenerCorteConsolidadoDia', fecha);
+        const vEf = (corte && corte.ventasEfectivo) || 0;
+        const totGastos = (corte && corte.totalGastos) || 0;
+        const esperado = apertura + vEf - totGastos;
+        cierreAdminEsperadoActual = esperado;
+
+        if (lblVentasEfvo) lblVentasEfvo.textContent = `+$${vEf.toFixed(2)}`;
+        if (lblGastos) lblGastos.textContent = `-$${totGastos.toFixed(2)}`;
+        if (lblEsperado) lblEsperado.textContent = `$${esperado.toFixed(2)}`;
+    } catch (e) {
+        cierreAdminEsperadoActual = apertura;
+        if (lblEsperado) lblEsperado.textContent = `$${apertura.toFixed(2)}`;
+    }
+
+    if (txtContado) {
+        txtContado.value = '';
+        setTimeout(() => txtContado.focus(), 150);
+    }
+    alEscribirContadoAdmin('');
+    modal.classList.remove('oculto');
+}
+window.abrirModalCierreAdministrativo = abrirModalCierreAdministrativo;
+
+function alEscribirContadoAdmin(val) {
+    const contado = parseFloat(val) || 0;
+    const dif = contado - cierreAdminEsperadoActual;
+    const badge = document.getElementById('lbl-cierre-admin-diferencia');
+    if (!badge) return;
+
+    if (!val || val.trim() === '') {
+        badge.textContent = '-- (Capture efectivo físico)';
+        badge.className = 'badge-diferencia';
+    } else if (Math.abs(dif) < 0.01) {
+        badge.textContent = '✅ $0.00 (CUADRADO)';
+        badge.className = 'badge-diferencia positivo';
+    } else if (dif > 0) {
+        badge.textContent = `🟢 +$${dif.toFixed(2)} (SOBRANTE)`;
+        badge.className = 'badge-diferencia positivo';
+    } else {
+        badge.textContent = `🔴 -$${Math.abs(dif).toFixed(2)} (FALTANTE)`;
+        badge.className = 'badge-diferencia alerta';
+    }
+}
+window.alEscribirContadoAdmin = alEscribirContadoAdmin;
+
+function agregarMontoCierreAdmin(monto) {
+    const input = document.getElementById('txt-efectivo-contado-admin');
+    if (!input) return;
+    const actual = parseFloat(input.value) || 0;
+    input.value = (actual + monto).toFixed(2);
+    alEscribirContadoAdmin(input.value);
+}
+window.agregarMontoCierreAdmin = agregarMontoCierreAdmin;
+
+function copiarEsperadoAContadoAdmin() {
+    const input = document.getElementById('txt-efectivo-contado-admin');
+    if (!input) return;
+    input.value = Math.max(0, cierreAdminEsperadoActual).toFixed(2);
+    alEscribirContadoAdmin(input.value);
+}
+window.copiarEsperadoAContadoAdmin = copiarEsperadoAContadoAdmin;
+
+function limpiarContadoAdmin() {
+    const input = document.getElementById('txt-efectivo-contado-admin');
+    if (!input) return;
+    input.value = '';
+    alEscribirContadoAdmin('');
+}
+window.limpiarContadoAdmin = limpiarContadoAdmin;
+
+async function confirmarCierreAdministrativo() {
+    const input = document.getElementById('txt-efectivo-contado-admin');
+    if (!input || input.value.trim() === '') {
+        mostrarNotificacion('Debe capturar el efectivo en caja para el arqueo.', 'error');
+        return;
+    }
+
+    const btnConfirmar = document.getElementById('btn-confirmar-cierre-admin');
+    if (btnConfirmar) {
+        btnConfirmar.disabled = true;
+        btnConfirmar.innerHTML = '⏳ Concluyendo turno...';
+    }
+
+    const contado = parseFloat(input.value) || 0;
+    const imprimir = document.getElementById('chk-cierre-admin-imprimir')?.checked !== false;
+
+    try {
+        const res = await Puente.invocar('cerrarTurnoAdministrativo', contado, imprimir);
+        if (res && res.exito) {
+            cerrarModales();
+            Estado.turno = null;
+            actualizarInsigniaTurno(null);
+            mostrarNotificacion(res.mensaje || 'Corte de caja guardado y turno concluido exitosamente.', 'exito');
+            if (imprimir) {
+                mostrarNotificacion('Ticket de corte enviado a la cola de impresión.', 'info');
+            }
+            // Recargar datos completos del corte
+            await cargarListaTurnosCorte();
+            await cargarTablaTurnosCorte();
+        } else {
+            mostrarNotificacion((res && res.mensaje) || 'No se pudo guardar el corte de caja.', 'error');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al procesar el corte de caja: ' + (e.message || e), 'error');
+    } finally {
+        if (btnConfirmar) {
+            btnConfirmar.disabled = false;
+            btnConfirmar.innerHTML = '<span>🧾</span> Guardar Corte de Caja';
+        }
+    }
+}
+window.confirmarCierreAdministrativo = confirmarCierreAdministrativo;
+
+// ----------------------------------------------------
+// 4. CATÁLOGO Y CARRITO (RF-01 a RF-09)
+// ----------------------------------------------------
+async function cargarCatalogo() {
+    try {
+        const lista = await Puente.invocar('obtenerProductos');
+        Estado.catalogo = lista;
+        renderizarCatalogo();
+    } catch (e) {
+        console.error('Error cargando catálogo:', e);
+    }
+}
+
+function inicializarSelectorCategorias() {
+    const botones = document.querySelectorAll('.cat-pill');
+    botones.forEach(btn => {
+        btn.addEventListener('click', () => {
+            botones.forEach(b => b.classList.remove('activa'));
+            btn.classList.add('activa');
+            Estado.categoriaActiva = btn.getAttribute('data-cat');
+            renderizarCatalogo();
+        });
+    });
+}
+
+function renderizarCatalogo() {
+    const contenedor = document.getElementById('cuadricula-productos');
+    contenedor.innerHTML = '';
+
+    const filtrados = Estado.categoriaActiva === 'TODOS'
+        ? Estado.catalogo
+        : Estado.catalogo.filter(p => p.categoria.toLowerCase() === Estado.categoriaActiva.toLowerCase());
+
+    filtrados.forEach(prod => {
+        const tarjeta = document.createElement('div');
+        tarjeta.className = `tarjeta-producto ${prod.disponible ? '' : 'no-disponible'}`;
+        tarjeta.innerHTML = `
+            <div class="prod-cabecera">
+                <span class="prod-nombre">${prod.nombre}</span>
+            </div>
+            <div class="prod-pie">
+                <span class="prod-cat-badge">${prod.categoria}</span>
+                <span class="prod-precio">$${prod.precio.toFixed(2)}</span>
+            </div>
+        `;
+        if (prod.disponible) {
+            tarjeta.addEventListener('click', () => {
+                Estado.agregarAlCarrito(prod);
+                actualizarInterfazCarrito();
+            });
+        }
+        contenedor.appendChild(tarjeta);
+    });
+}
+
+function actualizarInterfazCarrito() {
+    const lista = document.getElementById('lista-carrito');
+    lista.innerHTML = '';
+
+    if (Estado.carrito.length === 0) {
+        lista.innerHTML = '<div class="carrito-vacio">Toca un producto para agregarlo al carrito</div>';
+        const elArt = document.getElementById('resumen-cant-articulos');
+        if (elArt) elArt.textContent = '0';
+        document.getElementById('resumen-total-carrito').textContent = '$0.00';
+        document.getElementById('btn-cobrar-total').textContent = '$0.00';
+        document.getElementById('btn-cobrar').disabled = true;
+        return;
+    }
+
+    Estado.carrito.forEach(item => {
+        const el = document.createElement('div');
+        el.className = 'item-carrito';
+        const tieneNotas = item.notas && item.notas.trim().length > 0;
+        const htmlNotas = tieneNotas 
+            ? `<span class="item-notas-badge" onclick="abrirModalNotasItem(${item.productoId})" title="Toca para editar opciones">📝 ${item.notas}</span>`
+            : `<button type="button" class="btn-notas-item" onclick="abrirModalNotasItem(${item.productoId})">📝 Notas</button>`;
+
+        el.innerHTML = `
+            <div class="item-carrito-arriba">
+                <span class="item-nombre">${item.nombre}</span>
+                <span class="item-subtotal">$${item.subtotal.toFixed(2)}</span>
+            </div>
+            <div class="item-carrito-abajo">
+                <span class="item-precio-unitario">$${item.precioUnitario.toFixed(2)} c/u</span>
+                ${htmlNotas}
+                <div class="controles-cantidad">
+                    <button class="btn-cant" onclick="Estado.modificarCantidad(${item.productoId}, -1); actualizarInterfazCarrito();">-</button>
+                    <span class="item-cant-numero">${item.cantidad}</span>
+                    <button class="btn-cant" onclick="Estado.modificarCantidad(${item.productoId}, 1); actualizarInterfazCarrito();">+</button>
+                    <button class="btn-eliminar-item" onclick="Estado.eliminarDelCarrito(${item.productoId}); actualizarInterfazCarrito();" title="Eliminar de la orden">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="3 6 5 6 21 6"></polyline>
+                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        `;
+        lista.appendChild(el);
+    });
+
+    const total = Estado.obtenerTotalCarrito();
+    const cant = Estado.obtenerCantidadArticulos();
+
+    const elArt = document.getElementById('resumen-cant-articulos');
+    if (elArt) elArt.textContent = cant.toString();
+    document.getElementById('resumen-total-carrito').textContent = `$${total.toFixed(2)}`;
+    document.getElementById('btn-cobrar-total').textContent = `$${total.toFixed(2)}`;
+    document.getElementById('btn-cobrar').disabled = total <= 0;
+}
+
+function abrirModalNotasItem(productoId) {
+    const item = Estado.carrito.find(i => i.productoId === productoId);
+    if (!item) return;
+
+    document.getElementById('modal-modificadores-prod-id').value = productoId;
+    document.getElementById('modal-modificadores-subtitulo').textContent = `${item.nombre} ($${item.precioUnitario.toFixed(2)} c/u)`;
+    const txtInput = document.getElementById('modal-modificadores-texto');
+    txtInput.value = item.notas || '';
+
+    // Sincronizar chips activos
+    const notasActuales = (item.notas || '').toLowerCase();
+    document.querySelectorAll('.chip-modificador').forEach(btn => {
+        const textoChip = btn.textContent.replace(/^[^\wáéíóúÁÉÍÓÚñÑ]+/, '').trim().toLowerCase();
+        if (notasActuales.includes(textoChip)) {
+            btn.classList.add('activo');
+        } else {
+            btn.classList.remove('activo');
+        }
+    });
+
+    document.getElementById('modal-modificadores-producto').classList.remove('oculto');
+}
+
+function alternarChipModificador(boton, texto) {
+    boton.classList.toggle('activo');
+    const txtInput = document.getElementById('modal-modificadores-texto');
+    let notas = txtInput.value.split(',').map(s => s.trim()).filter(s => s.length > 0);
+
+    if (boton.classList.contains('activo')) {
+        if (!notas.some(n => n.toLowerCase() === texto.toLowerCase())) {
+            notas.push(texto);
+        }
+    } else {
+        notas = notas.filter(n => n.toLowerCase() !== texto.toLowerCase());
+    }
+
+    txtInput.value = notas.join(', ');
+}
+
+function guardarModificadoresCarrito() {
+    const productoId = parseInt(document.getElementById('modal-modificadores-prod-id').value);
+    const textoNotas = document.getElementById('modal-modificadores-texto').value.trim();
+    const item = Estado.carrito.find(i => i.productoId === productoId);
+    if (item) {
+        item.notas = textoNotas;
+    }
+    cerrarModales();
+    actualizarInterfazCarrito();
+}
+
+function vaciarCarrito() {
+    Estado.vaciarCarrito();
+    actualizarInterfazCarrito();
+}
+
+// ----------------------------------------------------
+// 5. PROCESO DE COBRO Y VENTA (RF-10 a RF-15)
+// ----------------------------------------------------
+function abrirModalCobro() {
+    const total = Estado.obtenerTotalCarrito();
+    if (total <= 0) return;
+
+    if (!Estado.turno || !Estado.turno.existe) {
+        mostrarNotificacion('Debe abrir un turno de caja antes de realizar un cobro.', 'alerta');
+        mostrarModalAperturaTurno();
+        return;
+    }
+
+    if (turnoExcede24Horas(Estado.turno)) {
+        mostrarModalTurnoExcedido24h();
+        return;
+    }
+
+    document.getElementById('modal-total-cobro').textContent = `$${total.toFixed(2)}`;
+    seleccionarMetodoPago('EFECTIVO');
+
+    // Generar billetes sugeridos
+    const contBilletes = document.getElementById('botones-billetes');
+    contBilletes.innerHTML = '';
+
+    const billetes = [total, 100, 200, 500, 1000].filter((val, i, arr) => arr.indexOf(val) === i && val >= total);
+    billetes.sort((a, b) => a - b).slice(0, 3).forEach(monto => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-billete-preset';
+        btn.textContent = `$${monto.toFixed(0)}`;
+        btn.onclick = () => {
+            document.getElementById('txt-monto-recibido').value = monto;
+            montoNuevoComenzado = false;
+            calcularCambio();
+        };
+        contBilletes.appendChild(btn);
+    });
+
+    // Botón para digitar cantidad personalizada
+    const btnDigitar = document.createElement('button');
+    btnDigitar.type = 'button';
+    btnDigitar.className = 'btn-billete-digitar';
+    btnDigitar.innerHTML = '⌨️ Digitar Cantidad';
+    btnDigitar.onclick = () => {
+        alternarTecladoCobro();
+    };
+    contBilletes.appendChild(btnDigitar);
+
+    cerrarTecladoCobro();
+    montoNuevoComenzado = false;
+    document.getElementById('txt-monto-recibido').value = total.toFixed(2);
+    calcularCambio();
+    document.getElementById('modal-cobro').classList.remove('oculto');
+}
+
+function seleccionarMetodoPago(metodo) {
+    metodoPagoSeleccionado = metodo;
+    document.querySelectorAll('.btn-metodo-pago').forEach(btn => btn.classList.remove('activo'));
+
+    if (metodo === 'EFECTIVO') document.getElementById('btn-pago-efectivo').classList.add('activo');
+    if (metodo === 'TARJETA') document.getElementById('btn-pago-tarjeta').classList.add('activo');
+    if (metodo === 'TRANSFERENCIA') document.getElementById('btn-pago-transf').classList.add('activo');
+
+    const seccionEf = document.getElementById('seccion-efectivo');
+    if (metodo === 'EFECTIVO') {
+        seccionEf.style.display = 'block';
+    } else {
+        seccionEf.style.display = 'none';
+    }
+}
+
+function calcularCambio() {
+    const total = Estado.obtenerTotalCarrito();
+    const recibido = parseFloat(document.getElementById('txt-monto-recibido').value) || 0;
+    const cambio = Math.max(0, recibido - total);
+    document.getElementById('lbl-cambio-cliente').textContent = `$${cambio.toFixed(2)}`;
+}
+
+let montoNuevoComenzado = false;
+
+function alternarTecladoCobro() {
+    const teclado = document.getElementById('teclado-efectivo-cobro');
+    if (!teclado) return;
+    if (teclado.classList.contains('oculto')) {
+        abrirTecladoCobro();
+    } else {
+        cerrarTecladoCobro();
+    }
+}
+
+function abrirTecladoCobro() {
+    const teclado = document.getElementById('teclado-efectivo-cobro');
+    if (teclado) {
+        teclado.classList.remove('oculto');
+    }
+    montoNuevoComenzado = false;
+}
+
+function cerrarTecladoCobro() {
+    const teclado = document.getElementById('teclado-efectivo-cobro');
+    if (teclado) {
+        teclado.classList.add('oculto');
+    }
+}
+
+function teclearDigitoCobro(digito) {
+    const input = document.getElementById('txt-monto-recibido');
+    if (!input) return;
+
+    let valorActual = input.value.trim();
+
+    // Si aún no se ha comenzado a digitar monto nuevo, el primer toque reemplaza el valor inicial
+    if (!montoNuevoComenzado) {
+        if (digito === '.') {
+            valorActual = '0.';
+        } else if (digito === '00') {
+            valorActual = '0';
+        } else {
+            valorActual = digito;
+        }
+        montoNuevoComenzado = true;
+    } else {
+        if (digito === '.') {
+            if (valorActual.includes('.')) return;
+            if (valorActual === '') valorActual = '0';
+            valorActual += '.';
+        } else if (digito === '00') {
+            if (valorActual === '' || valorActual === '0') {
+                valorActual = '0';
+            } else {
+                valorActual += '00';
+            }
+        } else {
+            if (valorActual === '0') {
+                valorActual = digito;
+            } else {
+                valorActual += digito;
+            }
+        }
+    }
+
+    input.value = valorActual;
+    calcularCambio();
+}
+
+function borrarUltimoDigitoCobro() {
+    const input = document.getElementById('txt-monto-recibido');
+    if (!input) return;
+    montoNuevoComenzado = true;
+    let val = input.value.toString();
+    if (val.length > 0) {
+        val = val.slice(0, -1);
+    }
+    input.value = val;
+    calcularCambio();
+}
+
+function limpiarMontoCobro() {
+    const input = document.getElementById('txt-monto-recibido');
+    if (!input) return;
+    input.value = '';
+    montoNuevoComenzado = true;
+    calcularCambio();
+}
+
+function ponerMontoExactoCobro() {
+    const total = Estado.obtenerTotalCarrito();
+    const input = document.getElementById('txt-monto-recibido');
+    if (input) {
+        input.value = total.toFixed(2);
+        montoNuevoComenzado = false;
+        calcularCambio();
+    }
+}
+
+async function procesarVentaConfirmada() {
+    const total = Estado.obtenerTotalCarrito();
+    let recibido = total;
+    let cambio = 0.0;
+
+    if (metodoPagoSeleccionado === 'EFECTIVO') {
+        recibido = parseFloat(document.getElementById('txt-monto-recibido').value) || 0;
+        if (recibido < total) {
+            mostrarNotificacion('El monto recibido es menor al total.', 'error');
+            return;
+        }
+        cambio = recibido - total;
+    }
+
+    const payload = {
+        total: total,
+        metodoPago: metodoPagoSeleccionado,
+        montoRecibido: recibido,
+        cambio: cambio,
+        items: Estado.carrito
+    };
+
+    const btnConfirmar = document.getElementById('btn-confirmar-venta');
+    const btnCancelar = document.querySelector('#modal-cobro .btn-cancelar');
+    const textoOriginalBtn = btnConfirmar ? btnConfirmar.innerHTML : '✓ Confirmar e Imprimir';
+
+    if (btnConfirmar) {
+        btnConfirmar.disabled = true;
+        btnConfirmar.innerHTML = '⏳ Cobrando e imprimiendo...';
+    }
+    if (btnCancelar) {
+        btnCancelar.disabled = true;
+    }
+
+    try {
+        const res = await Puente.invocar('registrarVenta', JSON.stringify(payload));
+        if (res && res.exito) {
+            cerrarModales();
+            Estado.vaciarCarrito();
+            actualizarInterfazCarrito();
+
+            if (res.impreso) {
+                mostrarNotificacion(`✅ Venta cobrada e impresa: Folio #${res.folio}`, 'exito');
+            } else if (res.sinPapel) {
+                mostrarNotificacion(`⚠️ Venta cobrada (Folio #${res.folio}), pero la impresora NO tiene papel (no se imprimió ticket).`, 'papel', {
+                    texto: '🔄 Reintentar Ticket',
+                    onClick: () => reimprimirTicket(res.ventaId)
+                });
+            } else {
+                mostrarNotificacion(`⚠️ Venta cobrada (Folio #${res.folio}), pero NO se encontró la impresora (no se imprimió ticket).`, 'error', {
+                    texto: '🔄 Reintentar Ticket',
+                    onClick: () => reimprimirTicket(res.ventaId)
+                });
+            }
+        } else {
+            if (res && res.turnoExcedido24h) {
+                cerrarModales();
+                mostrarModalTurnoExcedido24h();
+            }
+            mostrarNotificacion(res?.mensaje || 'Error al procesar venta', 'error');
+        }
+    } catch (e) {
+        mostrarNotificacion('Error de comunicación al cobrar', 'error');
+    } finally {
+        if (btnConfirmar) {
+            btnConfirmar.disabled = false;
+            btnConfirmar.innerHTML = textoOriginalBtn;
+        }
+        if (btnCancelar) {
+            btnCancelar.disabled = false;
+        }
+    }
+}
+
+// ----------------------------------------------------
+// 6. GASTOS (RF-18)
+// ----------------------------------------------------
+function abrirModalGasto() {
+    const inputMotivo = document.getElementById('txt-gasto-motivo');
+    const inputMonto = document.getElementById('txt-gasto-monto');
+    if (inputMotivo) inputMotivo.value = '';
+    if (inputMonto) inputMonto.value = '';
+    document.getElementById('modal-gasto').classList.remove('oculto');
+    setTimeout(() => {
+        if (inputMotivo) inputMotivo.focus();
+    }, 150);
+}
+
+async function guardarGastoRapido() {
+    const motivo = (document.getElementById('txt-gasto-motivo')?.value || '').trim();
+    const monto = parseFloat(document.getElementById('txt-gasto-monto')?.value) || 0;
+
+    if (!motivo) {
+        mostrarNotificacion('Capture el motivo o concepto del gasto.', 'error');
+        return;
+    }
+    if (monto <= 0) {
+        mostrarNotificacion('Capture un monto válido mayor a $0.00.', 'error');
+        return;
+    }
+
+    try {
+        const res = await Puente.invocar('registrarGasto', motivo, monto);
+        if (res && res.exito) {
+            cerrarModales();
+            mostrarNotificacion(res.mensaje || 'Gasto registrado con éxito', 'exito');
+
+            // Limpiar inputs
+            const inputMotivo = document.getElementById('txt-gasto-motivo');
+            const inputMonto = document.getElementById('txt-gasto-monto');
+            if (inputMotivo) inputMotivo.value = '';
+            if (inputMonto) inputMonto.value = '';
+
+            // 1. Refrescar métricas y tablas de corte de inmediato (actualiza ambos contadores)
+            await cargarDetalleCorte(Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy());
+
+            // 2. Si es cajero, actualizar su tabla de gastos
+            if (Estado.turno && Estado.turno.id) {
+                await cargarGastosTurnoCajero(Estado.turno.id);
+            }
+
+            // 3. Si la vista de corte está activa, mostrar la pestaña de gastos para ver el nuevo registro
+            const secAdmin = document.getElementById('seccion-corte-admin');
+            if (secAdmin && !secAdmin.classList.contains('oculto')) {
+                cambiarTabCorte('gastos');
+            }
+
+            // 4. Actualizar la barra superior del turno
+            await actualizarInfoTurnoCorte();
+        } else {
+            mostrarNotificacion((res && res.mensaje) || 'No se pudo registrar el gasto', 'error');
+        }
+    } catch (e) {
+        console.error('Error al guardar gasto:', e);
+        mostrarNotificacion('Error al guardar gasto: ' + (e.message || e), 'error');
+    }
+}
+
+// ----------------------------------------------------
+// 7. PANELES DE ADMINISTRACIÓN Y CORTE (RF-22 a RF-26)
+// ----------------------------------------------------
+function navegarA(vistaId) {
+    const esAdmin = Estado.usuario && Estado.usuario.rol === 'ADMINISTRADOR';
+    if (vistaId === 'corte' && !esAdmin) {
+        mostrarNotificacion('Solo el Administrador tiene acceso al módulo de Corte.', 'alerta');
+        vistaId = 'ventas';
+    }
+
+    Estado.vistaActual = vistaId;
+    document.querySelectorAll('.btn-nav').forEach(b => b.classList.remove('activo'));
+    const btn = document.getElementById(`nav-btn-${vistaId}`);
+    if (btn) btn.classList.add('activo');
+
+    document.querySelectorAll('.seccion-vista').forEach(s => s.classList.remove('activa', 'oculto'));
+    document.querySelectorAll('.seccion-vista').forEach(s => s.classList.add('oculto'));
+
+    const seccion = document.getElementById(`vista-${vistaId}`);
+    if (seccion) {
+        seccion.classList.remove('oculto');
+        seccion.classList.add('activa');
+    }
+
+    if (vistaId === 'corte') cargarListaTurnosCorte();
+    if (vistaId === 'catalogo') cargarTablaCatalogoAdmin();
+    if (vistaId === 'usuarios') cargarTablaUsuariosAdmin();
+    if (vistaId === 'configuracion') cargarPantallaConfiguracion();
+}
+
+async function actualizarInfoTurnoCorte() {
+    const lblCajeroEstado = document.getElementById('lbl-cajero-turno-estado');
+    const lblCajeroTipo = document.getElementById('lbl-cajero-turno-tipo');
+    const lblCajeroNombre = document.getElementById('lbl-cajero-turno-nombre');
+    const lblCajeroHora = document.getElementById('lbl-cajero-turno-hora');
+
+    if (Estado.turno && Estado.turno.existe) {
+        const esExcedido = turnoExcede24Horas(Estado.turno);
+        const horas = calcularHorasTurno(Estado.turno.fechaApertura);
+        const nombreResp = Estado.turno.cajeroNombre || (Estado.usuario ? Estado.usuario.nombre : '--');
+
+        if (lblCajeroEstado) {
+            if (esExcedido) {
+                lblCajeroEstado.textContent = '⚠️ EXCEDE 24H (CERRAR)';
+                lblCajeroEstado.className = 'valor-det-cajero valor-rojo';
+            } else {
+                lblCajeroEstado.textContent = 'TURNO ACTIVO';
+                lblCajeroEstado.className = 'valor-det-cajero valor-verde';
+            }
+        }
+        if (lblCajeroTipo) lblCajeroTipo.textContent = 'Caja Compartida';
+        if (lblCajeroNombre) lblCajeroNombre.textContent = nombreResp;
+        if (lblCajeroHora) lblCajeroHora.textContent = `${Estado.turno.fechaApertura || '--'} (${horas.toFixed(1)} hrs)`;
+    } else {
+        if (lblCajeroEstado) {
+            lblCajeroEstado.textContent = 'SIN TURNO ACTIVO';
+            lblCajeroEstado.className = 'valor-det-cajero valor-rojo';
+        }
+        if (lblCajeroTipo) lblCajeroTipo.textContent = 'Caja Compartida';
+        if (lblCajeroNombre) lblCajeroNombre.textContent = Estado.usuario ? Estado.usuario.nombre : '--';
+        if (lblCajeroHora) lblCajeroHora.textContent = '--';
+    }
+
+    actualizarBotonCorteCierreAdmin();
+}
+
+function actualizarBotonCorteCierreAdmin() {
+    const btnCierre = document.getElementById('btn-corte-cierre');
+    const lblTexto = document.getElementById('lbl-btn-corte-cierre-texto');
+    const icono = document.getElementById('icono-btn-corte-cierre');
+    if (!btnCierre) return;
+
+    const esAdmin = Estado.usuario && Estado.usuario.rol === 'ADMINISTRADOR';
+    if (!esAdmin) return;
+
+    if (Estado.turno && Estado.turno.existe) {
+        const nombreCajero = Estado.turno.cajeroNombre || 'Cajero';
+        if (lblTexto) lblTexto.textContent = 'Realizar Corte';
+        if (icono) icono.textContent = '🧾';
+        btnCierre.classList.remove('btn-accion-tab-apertura');
+        btnCierre.style.opacity = '1';
+        btnCierre.style.pointerEvents = 'auto';
+        btnCierre.title = `Realizar arqueo y corte de caja del turno activo (${nombreCajero}). El turno se concluye automáticamente al guardar el corte.`;
+    } else {
+        if (lblTexto) lblTexto.textContent = 'Abrir Turno';
+        if (icono) icono.textContent = '🔓';
+        btnCierre.classList.add('btn-accion-tab-apertura');
+        btnCierre.style.opacity = '1';
+        btnCierre.style.pointerEvents = 'auto';
+        btnCierre.title = 'Abrir un nuevo turno de caja';
+    }
+}
+
+async function cargarListaTurnosCorte() {
+    await actualizarInfoTurnoCorte();
+    const esAdmin = Estado.usuario && Estado.usuario.rol === 'ADMINISTRADOR';
+
+    const secAdmin = document.getElementById('seccion-corte-admin');
+    const secCajero = document.getElementById('seccion-corte-cajero');
+
+    if (esAdmin) {
+        if (secAdmin) secAdmin.classList.remove('oculto');
+        if (secCajero) secCajero.classList.add('oculto');
+
+        // En la selección del corte siempre debe salir el del día de hoy
+        Estado.fechaCorteSeleccionada = obtenerFechaLocalHoy();
+        actualizarBarraNavegacionFecha();
+        await cargarDetalleCorte(Estado.fechaCorteSeleccionada);
+    } else {
+        // Vista para Cajero: ver solo sus gastos capturados sin revelar totales ni diferencias (RF-18, RF-21)
+        if (secAdmin) secAdmin.classList.add('oculto');
+        if (secCajero) secCajero.classList.remove('oculto');
+        if (Estado.turno && Estado.turno.id) {
+            cargarGastosTurnoCajero(Estado.turno.id);
+        }
+    }
+}
+
+// ----------------------------------------------------
+// NAVEGADOR DE CORTES POR DÍA (DÍA DE HOY + ANTERIORES)
+// ----------------------------------------------------
+function obtenerFechaLocalHoy() {
+    const ahora = new Date();
+    const y = ahora.getFullYear();
+    const m = String(ahora.getMonth() + 1).padStart(2, '0');
+    const d = String(ahora.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+function sumarDiasAFecha(fechaStr, dias) {
+    if (!fechaStr) return obtenerFechaLocalHoy();
+    const partes = fechaStr.split('-');
+    if (partes.length !== 3) return obtenerFechaLocalHoy();
+    const y = parseInt(partes[0], 10);
+    const m = parseInt(partes[1], 10);
+    const d = parseInt(partes[2], 10);
+    const fecha = new Date(y, m - 1, d);
+    fecha.setDate(fecha.getDate() + dias);
+    const anio = fecha.getFullYear();
+    const mes = String(fecha.getMonth() + 1).padStart(2, '0');
+    const dia = String(fecha.getDate()).padStart(2, '0');
+    return `${anio}-${mes}-${dia}`;
+}
+
+function formatearFechaEspanolLarga(fechaStr) {
+    if (!fechaStr) return '--';
+    const hoy = obtenerFechaLocalHoy();
+    const ayer = sumarDiasAFecha(hoy, -1);
+
+    const partes = fechaStr.split('-');
+    if (partes.length !== 3) return fechaStr;
+    const y = partes[0];
+    const m = parseInt(partes[1], 10);
+    const d = parseInt(partes[2], 10);
+    const nombresMeses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    const diaPad = String(d).padStart(2, '0');
+    const mesNombre = nombresMeses[m - 1] || '';
+
+    if (fechaStr === hoy) {
+        return `Hoy (${diaPad} ${mesNombre} ${y})`;
+    } else if (fechaStr === ayer) {
+        return `Ayer (${diaPad} ${mesNombre} ${y})`;
+    } else {
+        return `${diaPad} ${mesNombre} ${y}`;
+    }
+}
+
+function actualizarBarraNavegacionFecha() {
+    if (!Estado.fechaCorteSeleccionada) {
+        Estado.fechaCorteSeleccionada = obtenerFechaLocalHoy();
+    }
+    const hoy = obtenerFechaLocalHoy();
+    const lblTexto = document.getElementById('lbl-fecha-corte-texto');
+    const inputOculto = document.getElementById('input-corte-fecha-oculta');
+    const btnSig = document.getElementById('btn-corte-dia-sig');
+    const btnHoy = document.getElementById('btn-corte-ir-hoy');
+
+    if (lblTexto) {
+        lblTexto.textContent = formatearFechaEspanolLarga(Estado.fechaCorteSeleccionada);
+    }
+    if (inputOculto) {
+        inputOculto.value = Estado.fechaCorteSeleccionada;
+        inputOculto.max = hoy;
+    }
+    const esHoyOPosterior = Estado.fechaCorteSeleccionada >= hoy;
+    if (btnSig) {
+        btnSig.disabled = esHoyOPosterior;
+    }
+    if (btnHoy) {
+        btnHoy.disabled = esHoyOPosterior;
+    }
+}
+
+function navegarDiaCorte(deltaDias) {
+    const hoy = obtenerFechaLocalHoy();
+    const actual = Estado.fechaCorteSeleccionada || hoy;
+    const nueva = sumarDiasAFecha(actual, deltaDias);
+    if (nueva > hoy) return; // No permitir días futuros
+    Estado.fechaCorteSeleccionada = nueva;
+    actualizarBarraNavegacionFecha();
+    cargarDetalleCorte(Estado.fechaCorteSeleccionada);
+}
+
+function irAHoyCorte() {
+    Estado.fechaCorteSeleccionada = obtenerFechaLocalHoy();
+    actualizarBarraNavegacionFecha();
+    cargarDetalleCorte(Estado.fechaCorteSeleccionada);
+}
+
+function alSeleccionarFechaCorteManual(nuevaFecha) {
+    if (!nuevaFecha) return;
+    const hoy = obtenerFechaLocalHoy();
+    if (nuevaFecha > hoy) {
+        mostrarNotificacion('No se pueden consultar cortes de fechas futuras', 'alerta');
+        actualizarBarraNavegacionFecha();
+        return;
+    }
+    Estado.fechaCorteSeleccionada = nuevaFecha;
+    actualizarBarraNavegacionFecha();
+    cargarDetalleCorte(Estado.fechaCorteSeleccionada);
+}
+
+function abrirCalendarioCorte() {
+    const input = document.getElementById('input-corte-fecha-oculta');
+    if (!input) return;
+    if (typeof input.showPicker === 'function') {
+        try {
+            input.showPicker();
+            return;
+        } catch (e) {}
+    }
+    input.focus();
+    input.click();
+}
+
+window.navegarDiaCorte = navegarDiaCorte;
+window.irAHoyCorte = irAHoyCorte;
+window.alSeleccionarFechaCorteManual = alSeleccionarFechaCorteManual;
+window.abrirCalendarioCorte = abrirCalendarioCorte;
+
+async function cargarGastosTurnoCajero(turnoId) {
+    const tbody = document.querySelector('#tabla-gastos-cajero tbody');
+    if (!tbody) return;
+    const gastos = await Puente.invocar('obtenerGastosTurno', parseInt(turnoId));
+    if (!gastos || gastos.length === 0) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td colspan="4" style="text-align:center; color:#94a3b8; padding:20px; font-style:italic;">No hay gastos registrados en el turno activo.</td>';
+        tbody.appendChild(tr);
+        return;
+    }
+    gastos.forEach(g => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>#${g.id}</td>
+            <td>${g.motivo}</td>
+            <td style="color:var(--color-dorado); font-weight:700;">$${g.monto.toFixed(2)}</td>
+            <td>${g.fecha}</td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+function cambiarTabCorte(tab) {
+    const btnVentas = document.getElementById('tab-btn-ventas-corte');
+    const btnGastos = document.getElementById('tab-btn-gastos-corte');
+    const btnTurnos = document.getElementById('tab-btn-turnos-corte');
+    const panelVentas = document.getElementById('contenedor-tabla-ventas-corte');
+    const panelGastos = document.getElementById('contenedor-tabla-gastos-corte');
+    const panelTurnos = document.getElementById('contenedor-tabla-turnos-corte');
+
+    const fecha = Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
+
+    [btnVentas, btnGastos, btnTurnos].forEach(b => b?.classList.remove('activa'));
+    [panelVentas, panelGastos, panelTurnos].forEach(p => p?.classList.add('oculto'));
+
+    if (tab === 'ventas') {
+        btnVentas?.classList.add('activa');
+        panelVentas?.classList.remove('oculto');
+        cargarVentasDiaConsolidado(fecha);
+    } else if (tab === 'gastos') {
+        btnGastos?.classList.add('activa');
+        panelGastos?.classList.remove('oculto');
+        cargarGastosDiaConsolidado(fecha);
+    } else if (tab === 'turnos') {
+        btnTurnos?.classList.add('activa');
+        panelTurnos?.classList.remove('oculto');
+        cargarTablaTurnosCorte();
+    }
+}
+window.cambiarTabCorte = cambiarTabCorte;
+
+async function cargarDetalleCorte(fechaParam) {
+    const fecha = fechaParam || Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
+    Estado.fechaCorteSeleccionada = fecha;
+    actualizarBarraNavegacionFecha();
+
+    try {
+        const corte = await Puente.invocar('obtenerCorteConsolidadoDia', fecha);
+        if (corte && corte.exito) {
+            const totalVentas = (corte.ventasEfectivo || 0) + (corte.ventasTarjeta || 0) + (corte.ventasTransferencia || 0);
+
+            const elApertura = document.getElementById('corte-apertura');
+            const elEfvo = document.getElementById('corte-ventas-efectivo');
+            const elDesgEfvo = document.getElementById('corte-desglose-efectivo');
+            const elTarj = document.getElementById('corte-ventas-tarjeta');
+            const elTransf = document.getElementById('corte-ventas-transf');
+            const elGastos = document.getElementById('corte-gastos');
+            const elEsperado = document.getElementById('corte-esperado');
+            const elContado = document.getElementById('corte-contado');
+            const elTotVentas = document.getElementById('corte-ventas-totales');
+
+            if (elApertura) elApertura.textContent = `$${(corte.montoApertura || 0).toFixed(2)}`;
+            if (elEfvo) elEfvo.textContent = `+$${(corte.ventasEfectivo || 0).toFixed(2)}`;
+            if (elDesgEfvo) elDesgEfvo.textContent = `$${(corte.ventasEfectivo || 0).toFixed(2)}`;
+            if (elTarj) elTarj.textContent = `$${(corte.ventasTarjeta || 0).toFixed(2)}`;
+            if (elTransf) elTransf.textContent = `$${(corte.ventasTransferencia || 0).toFixed(2)}`;
+            if (elGastos) elGastos.textContent = `-$${(corte.totalGastos || 0).toFixed(2)}`;
+            if (elEsperado) elEsperado.textContent = `$${(corte.efectivoEsperado || 0).toFixed(2)}`;
+            if (elTotVentas) elTotVentas.textContent = `$${totalVentas.toFixed(2)}`;
+
+            const difEl = document.getElementById('corte-diferencia');
+            const hoy = obtenerFechaLocalHoy();
+
+            if (corte.hayTurnosAbiertos || (fecha === hoy && Estado.turno && Estado.turno.existe)) {
+                if (elContado) elContado.textContent = 'En curso';
+                if (difEl) {
+                    difEl.textContent = '⏳ En curso';
+                    difEl.className = 'metrica-valor badge-diferencia';
+                }
+            } else {
+                if (elContado) elContado.textContent = `$${(corte.efectivoContado || 0).toFixed(2)}`;
+                if (difEl) {
+                    if (Math.abs(corte.diferencia) < 0.01) {
+                        difEl.textContent = '✅ Cuadrado ($0.00)';
+                        difEl.className = 'metrica-valor badge-diferencia positivo';
+                    } else if (corte.diferencia > 0) {
+                        difEl.textContent = `🟢 Sobrante (+$${corte.diferencia.toFixed(2)})`;
+                        difEl.className = 'metrica-valor badge-diferencia positivo';
+                    } else {
+                        difEl.textContent = `🔴 Faltante (-$${Math.abs(corte.diferencia).toFixed(2)})`;
+                        difEl.className = 'metrica-valor badge-diferencia alerta';
+                    }
+                }
+            }
+
+            const badgeGastos = document.getElementById('badge-conteo-gastos');
+            if (badgeGastos && corte.cantidadGastos !== undefined) {
+                badgeGastos.textContent = corte.cantidadGastos;
+            }
+            const badgeVentas = document.getElementById('badge-conteo-ventas');
+            if (badgeVentas && corte.cantidadVentas !== undefined) {
+                badgeVentas.textContent = corte.cantidadVentas;
+            }
+
+            // Sincronizar SIEMPRE ventas, gastos y turnos para que todas las pestañas y sus contadores estén al día
+            await Promise.all([
+                cargarVentasDiaConsolidado(fecha),
+                cargarGastosDiaConsolidado(fecha),
+                cargarTablaTurnosCorte()
+            ]);
+        } else {
+            mostrarNotificacion((corte && corte.mensaje) || 'No se pudo cargar la información del corte', 'error');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error cargando detalles del corte', 'error');
+    }
+}
+
+async function cargarTablaTurnosCorte() {
+    const tbody = document.querySelector('#tabla-turnos-corte tbody');
+    if (!tbody) return;
+
+    try {
+        const lista = await Puente.invocar('obtenerListaTurnos');
+        const badgeTurnos = document.getElementById('badge-conteo-turnos');
+        if (badgeTurnos) badgeTurnos.textContent = (lista && lista.length) || 0;
+
+        if (!lista || lista.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:16px; color:#94a3b8;">No hay turnos registrados.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = '';
+        const esAdmin = Estado.usuario && Estado.usuario.rol === 'ADMINISTRADOR';
+
+        lista.forEach(t => {
+            const tr = document.createElement('tr');
+            const estadoColor = t.estado === 'ABIERTO' ? '#16a34a' : '#64748b';
+            const estadoBadge = t.estado === 'ABIERTO' ? '🟢 En curso' : '📁 Concluido';
+            const contadoTexto = (t.efectivoContado !== null && t.efectivoContado !== undefined) ? `$${parseFloat(t.efectivoContado).toFixed(2)}` : '--';
+
+            let accionHtml = '--';
+            if (esAdmin && t.esVacio && t.estado === 'CERRADO') {
+                accionHtml = `<button type="button" class="btn-descartar-turno" onclick="descartarTurnoVacio(${t.id})" title="Eliminar turno de prueba sin operaciones">🗑️ Descartar</button>`;
+            } else if (esAdmin && t.estado === 'ABIERTO') {
+                accionHtml = `<button type="button" class="btn-accion-dorado" style="padding:4px 8px; font-size:11px;" onclick="solicitarCierreTurno()">🧾 Hacer Corte</button>`;
+            }
+
+            tr.innerHTML = `
+                <td><strong>#${t.id}</strong></td>
+                <td><strong>${t.cajero}</strong></td>
+                <td>${t.fechaApertura}</td>
+                <td>${t.fechaCierre}</td>
+                <td style="font-weight:700;">$${t.montoApertura.toFixed(2)}</td>
+                <td>${contadoTexto}</td>
+                <td><span style="font-weight:700; color:${estadoColor};">${estadoBadge}</span></td>
+                <td><small>${t.cantVentas || 0} vtas • ${t.cantGastos || 0} gtos</small></td>
+                <td>${accionHtml}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+    } catch (e) {
+        console.error('Error cargando tabla de turnos:', e);
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:16px; color:#ef4444;">Error al cargar jornadas.</td></tr>';
+    }
+}
+window.cargarTablaTurnosCorte = cargarTablaTurnosCorte;
+
+async function descartarTurnoVacio(turnoId) {
+    if (!confirm(`¿Desea eliminar el turno de prueba #${turnoId}?\n\nEste turno no tiene ventas ni gastos registrados. Al eliminarlo se limpiará del consolidado y del registro de jornadas.`)) {
+        return;
+    }
+    try {
+        const res = await Puente.invocar('eliminarTurnoVacio', turnoId);
+        if (res && res.exito) {
+            mostrarNotificacion(res.mensaje || 'Turno eliminado correctamente.', 'exito');
+            await cargarDetalleCorte();
+            await cargarTablaTurnosCorte();
+        } else {
+            mostrarNotificacion((res && res.mensaje) || 'No se pudo eliminar el turno.', 'error');
+        }
+    } catch (e) {
+        mostrarNotificacion('Error de comunicación al eliminar turno: ' + (e.message || e), 'error');
+    }
+}
+window.descartarTurnoVacio = descartarTurnoVacio;
+
+async function cargarVentasDiaConsolidado(fechaParam) {
+    const fecha = fechaParam || Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
+    const tbody = document.querySelector('#tabla-ventas-corte tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    const ventas = await Puente.invocar('obtenerHistorialVentasDia', fecha);
+
+    const badgeVentas = document.getElementById('badge-conteo-ventas');
+    if (badgeVentas) badgeVentas.textContent = (ventas || []).length;
+    const resMovs = document.getElementById('corte-resumen-movimientos');
+    if (resMovs) {
+        const textoDia = fecha === obtenerFechaLocalHoy() ? 'hoy' : fecha;
+        resMovs.textContent = `${(ventas || []).length} ventas registradas (${textoDia})`;
+    }
+
+    if (!ventas || ventas.length === 0) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td colspan="6" style="text-align:center; color:#94a3b8; padding:25px; font-style:italic;">No hay ventas registradas en esta fecha.</td>';
+        tbody.appendChild(tr);
+        return;
+    }
+
+    ventas.forEach(v => {
+        const tr = document.createElement('tr');
+        const badgeMetodo = v.metodoPago === 'EFECTIVO' ? '💵 Efectivo' : (v.metodoPago === 'TARJETA' ? '💳 Tarjeta' : '📱 Transf.');
+        tr.innerHTML = `
+            <td><strong>#${v.folio}</strong></td>
+            <td>${v.fecha}</td>
+            <td>${badgeMetodo}</td>
+            <td style="font-weight:700;">$${v.total.toFixed(2)}</td>
+            <td>${v.anulada ? '<span style="color:#ef4444; font-weight:700;">ANULADA</span>' : '<span style="color:#10b981; font-weight:700;">PAGADA</span>'}</td>
+            <td>
+                <button class="btn-cant" style="width:auto; padding:3px 10px; font-size:12px;" onclick="reimprimirTicket(${v.id})">🖨️ Ticket</button>
+                ${!v.anulada ? `<button class="btn-cant" style="width:auto; padding:3px 10px; font-size:12px; color:#ef4444;" onclick="anularVentaAdmin(${v.id}, ${v.folio}, ${v.total})">Anular</button>` : ''}
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+async function cargarGastosDiaConsolidado(fechaParam) {
+    const fecha = fechaParam || Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
+    const tbody = document.querySelector('#tabla-gastos-corte tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    const gastos = await Puente.invocar('obtenerGastosDia', fecha);
+
+    const badgeGastos = document.getElementById('badge-conteo-gastos');
+    if (badgeGastos) badgeGastos.textContent = (gastos || []).length;
+
+    if (!gastos || gastos.length === 0) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td colspan="6" style="text-align:center; color:#94a3b8; padding:25px; font-style:italic;">No hay gastos registrados en esta fecha.</td>';
+        tbody.appendChild(tr);
+        return;
+    }
+
+    gastos.forEach(g => {
+        const tr = document.createElement('tr');
+        const badgeMod = g.modificadoPorAdmin ? ' <small style="color:var(--color-dorado); font-weight:700;">(Editado por Admin)</small>' : '';
+        tr.innerHTML = `
+            <td>#${g.id}</td>
+            <td>${g.motivo}${badgeMod}</td>
+            <td style="font-weight:700; color:#ef4444;">$${g.monto.toFixed(2)}</td>
+            <td>${g.fecha}</td>
+            <td>${g.cajero}</td>
+            <td>
+                <button type="button" class="btn-accion-pequeno" onclick="abrirModalEditarGasto(${g.id}, '${g.motivo.replace(/'/g, "\\'")}', ${g.monto})">✏️ Editar</button>
+                <button type="button" class="btn-accion-pequeno-rojo" onclick="eliminarGastoAdmin(${g.id})">🗑️ Eliminar</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+async function imprimirCorteActual() {
+    const fecha = Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
+    mostrarNotificacion(`Enviando corte del ${fecha} a la impresora...`);
+    const res = await Puente.invocar('imprimirCorteConsolidadoDia', fecha);
+    if (res.sinPapel) {
+        mostrarAlertaSinPapel(res.mensaje);
+    } else {
+        mostrarNotificacion(res.mensaje, res.exito ? 'exito' : 'error');
+    }
+}
+
+async function reimprimirTicket(ventaId) {
+    mostrarNotificacion('Conectando con impresora y enviando ticket...');
+    const res = await Puente.invocar('reimprimirTicketVenta', ventaId);
+    if (res && res.exito) {
+        mostrarNotificacion(res.mensaje || '✅ Ticket impreso correctamente', 'exito');
+    } else if (res && res.sinPapel) {
+        mostrarAlertaSinPapel(res.mensaje, ventaId);
+    } else {
+        mostrarNotificacion(res?.mensaje || '⚠️ No se pudo imprimir el ticket. Verifica que la impresora esté encendida.', 'error', {
+            texto: '🔄 Reintentar Ticket',
+            onClick: () => reimprimirTicket(ventaId)
+        });
+    }
+}
+
+function anularVentaAdmin(ventaId, folio, total) {
+    document.getElementById('modal-anular-venta-id').value = ventaId;
+    document.getElementById('modal-anular-venta-info').textContent = `Folio #${folio || ventaId} | Total: $${(total || 0).toFixed(2)}`;
+    document.getElementById('modal-anular-venta-motivo').value = '';
+    document.getElementById('modal-anular-venta').classList.remove('oculto');
+}
+
+async function confirmarAnulacionVentaAdmin() {
+    const ventaId = parseInt(document.getElementById('modal-anular-venta-id').value);
+    let motivo = document.getElementById('modal-anular-venta-motivo').value.trim();
+    if (!motivo) motivo = 'Cancelada por Administrador';
+
+    const res = await Puente.invocar('anularVenta', ventaId, motivo);
+    mostrarNotificacion(res.mensaje, res.exito ? 'exito' : 'error');
+    cerrarModales();
+    cargarDetalleCorte(Estado.fechaCorteSeleccionada);
+}
+
+function abrirModalEditarGasto(id, motivo, monto) {
+    document.getElementById('modal-editar-gasto-id').value = id;
+    document.getElementById('modal-editar-gasto-motivo').value = motivo;
+    document.getElementById('modal-editar-gasto-monto').value = monto;
+    document.getElementById('modal-editar-gasto').classList.remove('oculto');
+}
+
+async function guardarEdicionGastoAdmin() {
+    const id = parseInt(document.getElementById('modal-editar-gasto-id').value);
+    const motivo = document.getElementById('modal-editar-gasto-motivo').value.trim();
+    const monto = parseFloat(document.getElementById('modal-editar-gasto-monto').value);
+
+    if (!motivo) {
+        mostrarNotificacion('Ingrese el motivo del gasto', 'error');
+        return;
+    }
+    if (isNaN(monto) || monto < 0) {
+        mostrarNotificacion('Ingrese un monto válido', 'error');
+        return;
+    }
+
+    const res = await Puente.invocar('modificarGasto', id, motivo, monto);
+    mostrarNotificacion(res.mensaje, res.exito ? 'exito' : 'error');
+    cerrarModales();
+    cargarDetalleCorte(Estado.fechaCorteSeleccionada);
+}
+
+async function eliminarGastoAdmin(id) {
+    if (!confirm('¿Seguro que desea eliminar este gasto? El Administrador es el único con este permiso (RF-18).')) return;
+    const res = await Puente.invocar('eliminarGasto', id);
+    mostrarNotificacion(res.mensaje, res.exito ? 'exito' : 'error');
+    cargarDetalleCorte(Estado.fechaCorteSeleccionada);
+}
+
+// ----------------------------------------------------
+// 8. GESTIÓN DE CATÁLOGO ADMIN
+// ----------------------------------------------------
+async function cargarTablaCatalogoAdmin() {
+    const tbody = document.querySelector('#tabla-catalogo tbody');
+    tbody.innerHTML = '';
+    const prods = await Puente.invocar('obtenerProductos');
+
+    prods.forEach(p => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>#${p.id}</td>
+            <td><strong>${p.nombre}</strong></td>
+            <td>${p.categoria}</td>
+            <td>$${p.precio.toFixed(2)}</td>
+            <td>
+                <input type="checkbox" ${p.disponible ? 'checked' : ''} onchange="toggleDisponibilidad(${p.id}, this.checked)">
+            </td>
+            <td>
+                <div style="display:inline-flex; gap:6px; align-items:center;">
+                    <button type="button" class="btn-cant" style="width:auto; padding:3px 10px; font-size:12px;" onclick="editarProductoModal(${JSON.stringify(p).replace(/"/g, '&quot;')})">✏️ Editar</button>
+                    <button type="button" class="btn-descartar-turno" style="width:auto; padding:3px 10px; font-size:12px;" onclick="solicitarEliminarProducto(${p.id}, '${p.nombre.replace(/'/g, "\\'")}')">🗑️ Eliminar</button>
+                </div>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+async function toggleDisponibilidad(id, disponible) {
+    await Puente.invocar('cambiarDisponibilidadProducto', id, disponible);
+    await cargarCatalogo();
+    mostrarNotificacion(`Producto ${disponible ? 'habilitado' : 'deshabilitado'}`);
+}
+
+function abrirModalProducto() {
+    document.getElementById('titulo-modal-producto').textContent = 'Nuevo Producto';
+    document.getElementById('prod-id').value = '';
+    document.getElementById('prod-nombre').value = '';
+    document.getElementById('prod-categoria').value = 'Pollos';
+    document.getElementById('prod-precio').value = '';
+    document.getElementById('prod-disponible').checked = true;
+    document.getElementById('modal-producto').classList.remove('oculto');
+}
+
+function editarProductoModal(p) {
+    document.getElementById('titulo-modal-producto').textContent = 'Editar Producto';
+    document.getElementById('prod-id').value = p.id;
+    document.getElementById('prod-nombre').value = p.nombre;
+    document.getElementById('prod-categoria').value = p.categoria;
+    document.getElementById('prod-precio').value = p.precio;
+    document.getElementById('prod-disponible').checked = p.disponible;
+    document.getElementById('modal-producto').classList.remove('oculto');
+}
+
+let productoIdAEliminar = null;
+
+function solicitarEliminarProducto(id, nombre) {
+    productoIdAEliminar = id;
+    const lbl = document.getElementById('lbl-eliminar-producto-nombre');
+    if (lbl) lbl.textContent = nombre || `Producto #${id}`;
+    document.getElementById('modal-confirmar-eliminar-producto')?.classList.remove('oculto');
+}
+window.solicitarEliminarProducto = solicitarEliminarProducto;
+
+async function confirmarEliminarProducto() {
+    if (!productoIdAEliminar) return;
+    const btn = document.getElementById('btn-confirmar-eliminar-prod');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Eliminando...';
+    }
+
+    try {
+        const res = await Puente.invocar('eliminarProducto', productoIdAEliminar);
+        if (res && res.exito) {
+            cerrarModales();
+            mostrarNotificacion(res.mensaje || 'Producto retirado del catálogo.', 'exito');
+            await cargarTablaCatalogoAdmin();
+            await cargarCatalogo();
+        } else {
+            mostrarNotificacion((res && res.mensaje) || 'No se pudo eliminar el producto.', 'error');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al eliminar producto', 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = '🗑️ Sí, Eliminar Producto';
+        }
+        productoIdAEliminar = null;
+    }
+}
+window.confirmarEliminarProducto = confirmarEliminarProducto;
+
+async function guardarProductoAdmin() {
+    const id = document.getElementById('prod-id').value;
+    const nombre = document.getElementById('prod-nombre').value.trim();
+    const categoria = document.getElementById('prod-categoria').value;
+    const precio = parseFloat(document.getElementById('prod-precio').value) || 0;
+    const disponible = document.getElementById('prod-disponible').checked;
+
+    if (!nombre || precio <= 0) {
+        mostrarNotificacion('Nombre y precio requeridos', 'error');
+        return;
+    }
+
+    const payload = {
+        id: id ? parseInt(id) : null,
+        nombre,
+        categoria,
+        precio,
+        disponible
+    };
+
+    const res = await Puente.invocar('guardarProducto', JSON.stringify(payload));
+    if (res.exito) {
+        cerrarModales();
+        cargarTablaCatalogoAdmin();
+        await cargarCatalogo();
+        mostrarNotificacion('Producto guardado', 'exito');
+    } else {
+        mostrarNotificacion(res.mensaje, 'error');
+    }
+}
+
+// ----------------------------------------------------
+// 9. GESTIÓN DE USUARIOS ADMIN
+// ----------------------------------------------------
+async function cargarTablaUsuariosAdmin() {
+    const tbody = document.querySelector('#tabla-usuarios tbody');
+    tbody.innerHTML = '';
+    const usrs = await Puente.invocar('obtenerUsuarios');
+
+    usrs.forEach(u => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>#${u.id}</td>
+            <td><strong>${u.nombre}</strong></td>
+            <td>${u.rol}</td>
+            <td>${u.activo ? '<span style="color:#10b981">ACTIVO</span>' : 'INACTIVO'}</td>
+            <td>
+                <button class="btn-cant" style="width:auto; padding:2px 10px; font-size:13px;" onclick="editarUsuarioModal(${JSON.stringify(u).replace(/"/g, '&quot;')})">Editar</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+function abrirModalUsuario() {
+    document.getElementById('titulo-modal-usuario').textContent = 'Nuevo Usuario';
+    document.getElementById('usr-id').value = '';
+    document.getElementById('usr-nombre').value = '';
+    document.getElementById('usr-rol').value = 'CAJERO';
+    document.getElementById('usr-pin').value = '';
+    document.getElementById('modal-usuario').classList.remove('oculto');
+}
+
+function editarUsuarioModal(u) {
+    document.getElementById('titulo-modal-usuario').textContent = 'Editar Usuario';
+    document.getElementById('usr-id').value = u.id;
+    document.getElementById('usr-nombre').value = u.nombre;
+    document.getElementById('usr-rol').value = u.rol;
+    document.getElementById('usr-pin').value = '';
+    document.getElementById('modal-usuario').classList.remove('oculto');
+}
+
+async function guardarUsuarioAdmin() {
+    const id = document.getElementById('usr-id').value;
+    const nombre = document.getElementById('usr-nombre').value.trim();
+    const rol = document.getElementById('usr-rol').value;
+    const pin = document.getElementById('usr-pin').value.trim();
+
+    if (!nombre) {
+        mostrarNotificacion('El nombre es obligatorio', 'error');
+        return;
+    }
+
+    const payload = {
+        id: id ? parseInt(id) : null,
+        nombre,
+        rol,
+        pin
+    };
+
+    const res = await Puente.invocar('guardarUsuario', JSON.stringify(payload));
+    if (res.exito) {
+        cerrarModales();
+        cargarTablaUsuariosAdmin();
+        mostrarNotificacion('Usuario guardado con éxito', 'exito');
+    } else {
+        mostrarNotificacion(res.mensaje, 'error');
+    }
+}
+
+// ----------------------------------------------------
+// 10. AJUSTES Y CONFIGURACIÓN (RF-27 a RF-32, RF-44, RF-46)
+// ----------------------------------------------------
+let logoPendienteGuardar = null;
+
+function aplicarLogoLogin(logoDataUrl) {
+    const elImg = document.getElementById('img-logo-login');
+    const elIcono = document.getElementById('icono-pollo-login');
+    if (!elImg || !elIcono) return;
+
+    if (logoDataUrl && typeof logoDataUrl === 'string' && logoDataUrl.trim().length > 0) {
+        elImg.src = logoDataUrl;
+        elImg.classList.remove('oculto');
+        elIcono.classList.add('oculto');
+        try { localStorage.setItem('rosticeria_pos_logo', logoDataUrl); } catch (e) {}
+    } else {
+        elImg.src = '';
+        elImg.classList.add('oculto');
+        elIcono.classList.remove('oculto');
+        try { localStorage.removeItem('rosticeria_pos_logo'); } catch (e) {}
+    }
+}
+
+function actualizarPreviewLogoConfig(logoDataUrl) {
+    const elImgPreview = document.getElementById('img-preview-logo');
+    const elIconoDefecto = document.getElementById('icono-preview-defecto');
+    const btnQuitar = document.getElementById('btn-quitar-logo');
+    if (!elImgPreview || !elIconoDefecto) return;
+
+    if (logoDataUrl && typeof logoDataUrl === 'string' && logoDataUrl.trim().length > 0) {
+        elImgPreview.src = logoDataUrl;
+        elImgPreview.classList.remove('oculto');
+        elIconoDefecto.classList.add('oculto');
+        if (btnQuitar) btnQuitar.classList.remove('oculto');
+    } else {
+        elImgPreview.src = '';
+        elImgPreview.classList.add('oculto');
+        elIconoDefecto.classList.remove('oculto');
+        if (btnQuitar) btnQuitar.classList.add('oculto');
+    }
+}
+
+function alSeleccionarArchivoLogo(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+        mostrarNotificacion('Seleccione un archivo de imagen válido (PNG o JPG)', 'error');
+        return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = function(evt) {
+        const base64 = evt.target.result;
+        redimensionarImagen(base64, 360, 360, (resizedDataUrl) => {
+            logoPendienteGuardar = resizedDataUrl;
+            actualizarPreviewLogoConfig(resizedDataUrl);
+            mostrarNotificacion('Logo cargado en vista previa. Presione "Guardar Configuración" para aplicar.', 'info');
+        });
+    };
+    reader.readAsDataURL(file);
+}
+
+function redimensionarImagen(dataUrl, maxW, maxH, callback) {
+    const img = new Image();
+    img.onload = function() {
+        let w = img.width;
+        let h = img.height;
+        if (w > maxW || h > maxH) {
+            if (w / h > maxW / maxH) {
+                h = Math.round(h * (maxW / w));
+                w = maxW;
+            } else {
+                w = Math.round(w * (maxH / h));
+                h = maxH;
+            }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        callback(canvas.toDataURL('image/png', 0.92));
+    };
+    img.onerror = function() {
+        callback(dataUrl);
+    };
+    img.src = dataUrl;
+}
+
+function iniciarSeleccionLogo() {
+    if (window.PuenteAndroid && typeof window.PuenteAndroid.seleccionarImagenLogo === 'function') {
+        window.PuenteAndroid.seleccionarImagenLogo();
+    } else {
+        const input = document.getElementById('input-archivo-logo');
+        if (input) input.click();
+    }
+}
+
+// Callback global invocado por Android MainActivity tras seleccionar imagen
+window.alRecibirLogoNativo = function(dataUri) {
+    if (!dataUri) return;
+    logoPendienteGuardar = dataUri;
+    actualizarPreviewLogoConfig(dataUri);
+    aplicarLogoLogin(dataUri);
+    mostrarNotificacion('Logo cargado y aplicado al PIN. Presione "Guardar Configuración" para confirmar.', 'info');
+};
+
+function quitarLogoPersonalizado() {
+    logoPendienteGuardar = '';
+    actualizarPreviewLogoConfig('');
+    aplicarLogoLogin('');
+    const input = document.getElementById('input-archivo-logo');
+    if (input) input.value = '';
+    mostrarNotificacion('Logo restablecido a 🍗 por defecto. Presione "Guardar Configuración" para confirmar.', 'info');
+}
+
+async function cargarConfiguracionGeneral() {
+    try {
+        const cfg = await Puente.invocar('obtenerConfiguracion');
+        Estado.configuracion = cfg || {};
+        if (cfg.negocio_nombre) {
+            const elHeader = document.getElementById('header-nombre-negocio');
+            if (elHeader) elHeader.textContent = cfg.negocio_nombre;
+            const elLogin = document.getElementById('login-titulo-negocio');
+            if (elLogin) elLogin.textContent = cfg.negocio_nombre;
+        }
+        aplicarLogoLogin(cfg.negocio_logo || '');
+    } catch (e) {
+        console.error(e);
+    }
+}
+
+function cambiarTipoConexionImpresora() {
+    const tipo = document.getElementById('cfg-impresora-tipo').value;
+    const grupoBt = document.getElementById('grupo-config-bluetooth');
+    const grupoRed = document.getElementById('grupo-config-red');
+
+    if (tipo === 'BLUETOOTH') {
+        if (grupoBt) grupoBt.classList.remove('oculto');
+        if (grupoRed) grupoRed.classList.add('oculto');
+    } else {
+        if (grupoBt) grupoBt.classList.add('oculto');
+        if (grupoRed) grupoRed.classList.remove('oculto');
+    }
+}
+
+async function recargarImpresorasBluetooth(macSeleccionadaPrevia = null) {
+    const select = document.getElementById('cfg-impresora-seleccion');
+    const lblAyuda = document.getElementById('lbl-estado-impresoras-bt');
+    const inputMac = document.getElementById('cfg-impresora-mac');
+    if (!select) return;
+
+    select.innerHTML = '<option value="">⏳ Buscando impresoras vinculadas...</option>';
+    if (lblAyuda) {
+        lblAyuda.textContent = 'Consultando dispositivos Bluetooth en la tablet...';
+        lblAyuda.style.color = 'var(--texto-secundario)';
+    }
+
+    try {
+        const res = await Puente.invocar('obtenerImpresorasBluetooth');
+        console.log('[Impresora] Dispositivos obtenidos:', res);
+
+        select.innerHTML = '';
+        const macActual = (macSeleccionadaPrevia || (inputMac ? inputMac.value.trim() : '')).toUpperCase();
+
+        if (!res || !res.exito || !res.dispositivos || res.dispositivos.length === 0) {
+            select.innerHTML = '<option value="">-- No se encontraron impresoras vinculadas --</option>';
+            if (lblAyuda) {
+                lblAyuda.textContent = res?.mensaje || 'Vincula tu impresora en Ajustes -> Bluetooth de la tablet y presiona "Buscar".';
+                lblAyuda.style.color = '#fca5a5';
+            }
+            return;
+        }
+
+        let seleccionada = false;
+        select.appendChild(new Option('-- Selecciona tu impresora vinculada --', ''));
+
+        res.dispositivos.forEach(dev => {
+            const macDev = (dev.mac || '').toUpperCase();
+            const nombreDev = dev.nombre || 'Impresora Bluetooth';
+            const option = new Option(`🖨️ ${nombreDev} (${macDev})`, macDev);
+            if (macActual && macDev === macActual) {
+                option.selected = true;
+                seleccionada = true;
+                if (inputMac) inputMac.value = macDev;
+            }
+            select.appendChild(option);
+        });
+
+        // Auto-seleccionar automáticamente si solo hay 1 impresora vinculada en la tableta
+        if (!seleccionada && res.dispositivos.length === 1 && !macActual) {
+            const unicoDev = res.dispositivos[0];
+            const unicaMac = (unicoDev.mac || '').toUpperCase();
+            select.value = unicaMac;
+            if (inputMac) inputMac.value = unicaMac;
+            seleccionada = true;
+            console.log(`[Impresora] Auto-seleccionado único dispositivo: ${unicoDev.nombre} (${unicaMac})`);
+        }
+
+        // Si había una MAC guardada que no está en la lista actual de dispositivos, mantenerla visible
+        if (macActual && !seleccionada) {
+            const optPrevia = new Option(`⚙️ Guardada anteriormente (${macActual})`, macActual);
+            optPrevia.selected = true;
+            select.appendChild(optPrevia);
+        }
+
+        if (lblAyuda) {
+            lblAyuda.textContent = `Se encontraron ${res.dispositivos.length} dispositivo(s) Bluetooth vinculado(s).`;
+            lblAyuda.style.color = '#34d399';
+        }
+    } catch (err) {
+        console.error('[Impresora] Error al listar Bluetooth:', err);
+        select.innerHTML = '<option value="">-- Error al consultar Bluetooth --</option>';
+        if (lblAyuda) {
+            lblAyuda.textContent = 'Error consultando Bluetooth: ' + (err.message || err);
+            lblAyuda.style.color = '#fca5a5';
+        }
+    }
+}
+
+function alSeleccionarImpresoraBluetooth() {
+    const select = document.getElementById('cfg-impresora-seleccion');
+    const inputMac = document.getElementById('cfg-impresora-mac');
+    if (select && inputMac) {
+        inputMac.value = select.value || '';
+        if (select.value) {
+            mostrarNotificacion(`Impresora seleccionada: ${select.options[select.selectedIndex].text}`);
+        }
+    }
+}
+
+function toggleEditarMacManual() {
+    const inputMac = document.getElementById('cfg-impresora-mac');
+    const btn = document.getElementById('btn-toggle-mac');
+    if (!inputMac) return;
+
+    if (inputMac.hasAttribute('readonly')) {
+        inputMac.removeAttribute('readonly');
+        inputMac.focus();
+        if (btn) btn.textContent = '🔒 Bloquear';
+        mostrarNotificacion('Ahora puedes ingresar la MAC manualmente.');
+    } else {
+        inputMac.setAttribute('readonly', 'true');
+        if (btn) btn.textContent = '✏️ Editar MAC manual';
+    }
+}
+
+function cargarPantallaConfiguracion() {
+    const cfg = Estado.configuracion || {};
+    logoPendienteGuardar = null;
+    actualizarPreviewLogoConfig(cfg.negocio_logo || '');
+    const inputLogo = document.getElementById('input-archivo-logo');
+    if (inputLogo) inputLogo.value = '';
+
+    document.getElementById('cfg-nombre').value = cfg.negocio_nombre || '';
+    document.getElementById('cfg-direccion').value = cfg.negocio_direccion || '';
+    document.getElementById('cfg-telefono').value = cfg.negocio_telefono || '';
+    const inputMsgAdicional = document.getElementById('cfg-mensaje-adicional');
+    if (inputMsgAdicional) inputMsgAdicional.value = cfg.negocio_mensaje_adicional || '';
+    document.getElementById('cfg-mensaje').value = cfg.negocio_mensaje || '';
+    document.getElementById('cfg-impresora-tipo').value = cfg.impresora_tipo || 'BLUETOOTH';
+    document.getElementById('cfg-impresora-mac').value = cfg.impresora_mac || '';
+    document.getElementById('cfg-impresora-ip').value = cfg.impresora_ip || '';
+    document.getElementById('cfg-impresora-puerto').value = cfg.impresora_puerto || '9100';
+    document.getElementById('cfg-impresora-ancho').value = cfg.impresora_ancho || '58';
+
+    cambiarTipoConexionImpresora();
+    recargarImpresorasBluetooth(cfg.impresora_mac || '');
+
+    const hoy = obtenerFechaLocalHoy();
+    document.getElementById('export-desde').value = hoy;
+    document.getElementById('export-hasta').value = hoy;
+
+    cargarInfoLicenciaConfig();
+}
+
+async function guardarConfiguracion() {
+    const logoAGuardar = (logoPendienteGuardar !== null)
+        ? logoPendienteGuardar
+        : ((Estado.configuracion && Estado.configuracion.negocio_logo) || '');
+
+    const inputMsgAdicional = document.getElementById('cfg-mensaje-adicional');
+    const msgAdicional = inputMsgAdicional ? inputMsgAdicional.value.trim() : '';
+
+    const payload = {
+        negocio_nombre: document.getElementById('cfg-nombre').value.trim(),
+        negocio_direccion: document.getElementById('cfg-direccion').value.trim(),
+        negocio_telefono: document.getElementById('cfg-telefono').value.trim(),
+        negocio_mensaje_adicional: msgAdicional,
+        negocio_mensaje: document.getElementById('cfg-mensaje').value.trim(),
+        negocio_logo: logoAGuardar,
+        impresora_tipo: document.getElementById('cfg-impresora-tipo').value,
+        impresora_mac: document.getElementById('cfg-impresora-mac').value.trim(),
+        impresora_ip: document.getElementById('cfg-impresora-ip').value.trim(),
+        impresora_puerto: document.getElementById('cfg-impresora-puerto').value.trim(),
+        impresora_ancho: document.getElementById('cfg-impresora-ancho').value
+    };
+
+    const res = await Puente.invocar('guardarConfiguracion', JSON.stringify(payload));
+    if (res.exito) {
+        logoPendienteGuardar = null;
+        await cargarConfiguracionGeneral();
+        aplicarLogoLogin(logoAGuardar);
+        mostrarNotificacion('Configuración y logo actualizados correctamente', 'exito');
+    } else {
+        mostrarNotificacion(res.mensaje, 'error');
+    }
+}
+
+async function probarImpresion() {
+    const tipo = document.getElementById('cfg-impresora-tipo')?.value || 'BLUETOOTH';
+    const select = document.getElementById('cfg-impresora-seleccion');
+    const inputMac = document.getElementById('cfg-impresora-mac');
+
+    let mac = (inputMac ? inputMac.value.trim() : '') || (select ? select.value.trim() : '');
+    if (inputMac && mac) inputMac.value = mac;
+
+    if (tipo === 'BLUETOOTH' && !mac) {
+        mostrarNotificacion('Por favor selecciona tu impresora de la lista antes de probar', 'error');
+        return;
+    }
+
+    mostrarNotificacion('Conectando con impresora y enviando ticket...');
+    const res = await Puente.invocar('probarImpresora', mac);
+    if (res.sinPapel) {
+        mostrarAlertaSinPapel(res.mensaje);
+    } else {
+        mostrarNotificacion(res.mensaje, res.exito ? 'exito' : 'error');
+    }
+
+    if (res.exito && Estado.configuracion) {
+        Estado.configuracion.impresora_mac = mac;
+    }
+}
+
+async function exportarCsv() {
+    const d = document.getElementById('export-desde').value;
+    const h = document.getElementById('export-hasta').value;
+    if (!d || !h) {
+        mostrarNotificacion('Seleccione rango de fechas', 'error');
+        return;
+    }
+    const res = await Puente.invocar('exportarCsv', d, h);
+    mostrarNotificacion(res.mensaje, res.exito ? 'exito' : 'error');
+}
+
+// ----------------------------------------------------
+// 10.1 REPORTE Y CORTE COMPLETO EN PDF (RF-44)
+// ----------------------------------------------------
+async function visualizarReportePdfRango() {
+    const d = document.getElementById('export-desde')?.value || '';
+    const h = document.getElementById('export-hasta')?.value || '';
+    const hoy = obtenerFechaLocalHoy();
+    const fechaIni = d || hoy;
+    const fechaFin = h || fechaIni;
+
+    mostrarNotificacion('Cargando datos y generando corte con folios...', 'info');
+    try {
+        const res = await Puente.invocar('obtenerDatosCorteCompleto', fechaIni, fechaFin, 0);
+        if (res && res.exito) {
+            renderizarHojaReportePdf(res);
+            document.getElementById('modal-visor-pdf')?.classList.remove('oculto');
+        } else {
+            mostrarNotificacion('Error cargando datos del reporte: ' + (res?.mensaje || 'Sin respuesta'), 'error');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al generar vista de corte PDF', 'error');
+    }
+}
+
+async function visualizarReportePdfCorteActual() {
+    const fecha = Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
+
+    mostrarNotificacion(`Cargando corte completo con folios (${fecha})...`, 'info');
+    try {
+        const res = await Puente.invocar('obtenerDatosCorteCompleto', fecha, fecha, 0);
+        if (res && res.exito) {
+            renderizarHojaReportePdf(res);
+            document.getElementById('modal-visor-pdf')?.classList.remove('oculto');
+        } else {
+            mostrarNotificacion('Error cargando datos del corte: ' + (res?.mensaje || 'Sin respuesta'), 'error');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al abrir reporte PDF', 'error');
+    }
+}
+
+function renderizarHojaReportePdf(datos) {
+    const contenedor = document.getElementById('hoja-documento-pdf');
+    if (!contenedor) return;
+
+    const neg = datos.negocio || {};
+    const res = datos.resumen || {};
+    const per = datos.periodo || {};
+    const turnos = datos.turnos || [];
+    const ventas = datos.ventas || [];
+    const gastos = datos.gastos || [];
+
+    const nombreNegocio = neg.negocio_nombre || 'ROSTICERÍA POS';
+    const telNegocio = neg.negocio_telefono || '--';
+    const dirNegocio = neg.negocio_direccion || '--';
+    const rfcNegocio = neg.negocio_rfc || '';
+    const logoNegocio = (Estado.configuracion && Estado.configuracion.negocio_logo) || '';
+
+    const esTurnoUnico = per.turnoId && per.turnoId > 0;
+    const subtituloPeriodo = esTurnoUnico
+        ? `Turno de Caja Compartido • Fecha: ${per.fechaInicio}`
+        : (per.fechaInicio === per.fechaFin ? `Fecha: ${per.fechaInicio}` : `Del ${per.fechaInicio} al ${per.fechaFin}`);
+
+    let foliosTexto = 'Sin ventas';
+    const folios = ventas.filter(v => !v.anulada).map(v => v.folio);
+    if (folios.length > 0) {
+        const minF = Math.min(...folios);
+        const maxF = Math.max(...folios);
+        foliosTexto = minF === maxF ? `Folio #${minF}` : `Folios #${minF} al #${maxF} (${ventas.length} transacciones)`;
+    }
+
+    const hayAbiertos = Boolean(datos.hayTurnosAbiertos || turnos.some(t => t.estado === 'ABIERTO'));
+    const dif = res.diferencia || 0;
+    let difClase = '';
+    let difTexto = '$0.00 (CUADRADO)';
+    if (hayAbiertos) {
+        difClase = '';
+        difTexto = '⏳ EN CURSO (Caja Abierta)';
+    } else if (dif > 0.01) {
+        difClase = 'verde';
+        difTexto = `+$${dif.toFixed(2)} (SOBRANTE)`;
+    } else if (dif < -0.01) {
+        difClase = 'rojo';
+        difTexto = `-$${Math.abs(dif).toFixed(2)} (FALTANTE)`;
+    }
+
+    let html = `
+        <div class="pdf-cabecera-negocio">
+            <div style="max-width: 58%;">
+                ${logoNegocio ? `<img src="${logoNegocio}" class="pdf-logo-negocio" alt="Logo">` : ''}
+                <h1 class="pdf-nombre-negocio">${nombreNegocio}</h1>
+                <p class="pdf-datos-negocio">
+                    ${dirNegocio !== '--' ? `📍 ${dirNegocio}<br>` : ''}
+                    ${telNegocio !== '--' ? `📞 Tel: ${telNegocio} ` : ''}
+                    ${rfcNegocio ? `• RFC: ${rfcNegocio}` : ''}
+                </p>
+            </div>
+            <div class="pdf-meta-reporte">
+                <span class="pdf-badge-reporte">REPORTE OFICIAL DE CORTE</span>
+                <p class="pdf-meta-linea"><strong>${subtituloPeriodo}</strong></p>
+                <p class="pdf-meta-linea">Rango: <strong>${foliosTexto}</strong></p>
+                <p class="pdf-meta-linea"><small>Emisión: ${per.fechaEmision || new Date().toLocaleString()}</small></p>
+            </div>
+        </div>
+
+        <!-- 1. BALANCE FINANCIERO Y ARQUEO -->
+        <div class="pdf-seccion-bloque">
+            <div class="pdf-seccion-titulo">💵 Balance Financiero y Arqueo de Caja</div>
+            <div class="pdf-grid-metricas">
+                <div class="pdf-metrica-card">
+                    <span class="pdf-metrica-etiqueta">Fondo Apertura</span>
+                    <span class="pdf-metrica-valor">$${(res.montoAperturaTotal || 0).toFixed(2)}</span>
+                </div>
+                <div class="pdf-metrica-card">
+                    <span class="pdf-metrica-etiqueta">Ventas Efectivo</span>
+                    <span class="pdf-metrica-valor">$${(res.totalVentasEfectivo || 0).toFixed(2)}</span>
+                </div>
+                <div class="pdf-metrica-card">
+                    <span class="pdf-metrica-etiqueta">Tarjeta / Transf.</span>
+                    <span class="pdf-metrica-valor">$${((res.totalVentasTarjeta || 0) + (res.totalVentasTransferencia || 0)).toFixed(2)}</span>
+                </div>
+                <div class="pdf-metrica-card destacada">
+                    <span class="pdf-metrica-etiqueta">Total Ventas Netas</span>
+                    <span class="pdf-metrica-valor verde">$${(res.totalVentas || 0).toFixed(2)}</span>
+                </div>
+                <div class="pdf-metrica-card">
+                    <span class="pdf-metrica-etiqueta">Gastos del Día</span>
+                    <span class="pdf-metrica-valor" style="color:#d97706;">$${(res.totalGastos || 0).toFixed(2)}</span>
+                </div>
+                <div class="pdf-metrica-card">
+                    <span class="pdf-metrica-etiqueta">Efectivo Esperado</span>
+                    <span class="pdf-metrica-valor">$${(res.efectivoEsperado || 0).toFixed(2)}</span>
+                </div>
+                <div class="pdf-metrica-card">
+                    <span class="pdf-metrica-etiqueta">Efectivo Contado</span>
+                    <span class="pdf-metrica-valor">${hayAbiertos ? 'En curso' : `$${(res.efectivoContado || 0).toFixed(2)}`}</span>
+                </div>
+                <div class="pdf-metrica-card ${dif < -0.01 && !hayAbiertos ? 'alerta' : (dif > 0.01 && !hayAbiertos ? 'destacada' : '')}">
+                    <span class="pdf-metrica-etiqueta">Diferencia</span>
+                    <span class="pdf-metrica-valor ${difClase}">${difTexto}</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 2. RESUMEN DE JORNADAS DE CAJA -->
+        ${turnos.length > 0 ? `
+        <div class="pdf-seccion-bloque">
+            <div class="pdf-seccion-titulo">⏱️ Registro de Jornadas / Caja (${turnos.length})</div>
+            <table class="pdf-tabla">
+                <thead>
+                    <tr>
+                        <th style="width: 110px;">Jornada</th>
+                        <th>Cajero / Responsable</th>
+                        <th>Apertura</th>
+                        <th>Cierre</th>
+                        <th style="text-align: right;">Fondo</th>
+                        <th style="text-align: right;">Contado</th>
+                        <th style="text-align: center;">Estado</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${turnos.map(t => `
+                        <tr>
+                            <td><strong>${t.estado === 'ABIERTO' ? '🟢 En curso' : '📁 Concluido'}</strong></td>
+                            <td>${t.cajero}</td>
+                            <td>${t.fechaApertura}</td>
+                            <td>${t.fechaCierre}</td>
+                            <td style="text-align: right;">$${t.montoApertura.toFixed(2)}</td>
+                            <td style="text-align: right;">${t.efectivoContado !== null ? `$${t.efectivoContado.toFixed(2)}` : '--'}</td>
+                            <td style="text-align: center;">
+                                <span style="font-weight:700; color:${t.estado === 'ABIERTO' ? '#16a34a' : '#64748b'};">${t.estado}</span>
+                            </td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        </div>
+        ` : ''}
+
+        <!-- 3. DETALLE COMPLETO DE VENTAS CON FOLIOS -->
+        <div class="pdf-seccion-bloque">
+            <div class="pdf-seccion-titulo">📋 Detalle Completo de Ventas y Folios (${ventas.length} registros)</div>
+            ${ventas.length === 0 ? `
+                <p style="font-size:13px; color:#1e293b; font-weight:600; padding:12px; background:#f8fafc; border-radius:6px; border:1px solid #e2e8f0; margin:8px 0;">No hay ventas registradas en el período seleccionado.</p>
+            ` : `
+            <table class="pdf-tabla">
+                <thead>
+                    <tr>
+                        <th style="width: 65px;">Folio</th>
+                        <th style="width: 70px;">Hora</th>
+                        <th style="width: 110px;">Cajero</th>
+                        <th style="width: 80px;">Método</th>
+                        <th>Artículos y Productos</th>
+                        <th style="width: 85px; text-align: right;">Total</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${ventas.map(v => {
+                        const metodoClase = v.metodoPago === 'EFECTIVO' ? 'pdf-metodo-efectivo' : (v.metodoPago === 'TARJETA' ? 'pdf-metodo-tarjeta' : 'pdf-metodo-transf');
+                        const filaClase = v.anulada ? 'pdf-fila-anulada' : '';
+                        const itemsStr = (v.items && v.items.length > 0)
+                            ? v.items.map(it => `<span>${it.cantidad}x ${it.nombre} ($${it.subtotal.toFixed(2)})</span>`).join(' • ')
+                            : 'Venta directa';
+                        const horaStr = v.fecha ? v.fecha.substring(11, 16) : '--';
+                        return `
+                            <tr class="${filaClase}">
+                                <td>
+                                    <span class="pdf-folio-badge">#${v.folio}</span>
+                                    ${v.anulada ? '<br><span class="pdf-badge-anulada">ANULADA</span>' : ''}
+                                </td>
+                                <td>${horaStr}</td>
+                                <td>${v.cajero}</td>
+                                <td><span class="pdf-metodo-badge ${metodoClase}">${v.metodoPago}</span></td>
+                                <td class="pdf-articulos-lista">${itemsStr}</td>
+                                <td style="text-align: right; font-weight:800; ${v.anulada ? 'text-decoration:line-through;' : ''}">
+                                    $${v.total.toFixed(2)}
+                                </td>
+                            </tr>
+                        `;
+                    }).join('')}
+                </tbody>
+            </table>
+            `}
+        </div>
+
+        <!-- 4. DETALLE DE GASTOS -->
+        <div class="pdf-seccion-bloque">
+            <div class="pdf-seccion-titulo">💸 Detalle de Gastos y Salidas de Caja (${gastos.length} registros)</div>
+            ${gastos.length === 0 ? `
+                <p style="font-size:13px; color:#1e293b; font-weight:600; padding:12px; background:#f8fafc; border-radius:6px; border:1px solid #e2e8f0; margin:8px 0;">No se registraron gastos en el período.</p>
+            ` : `
+            <table class="pdf-tabla">
+                <thead>
+                    <tr>
+                        <th style="width: 50px;">ID</th>
+                        <th style="width: 75px;">Hora</th>
+                        <th style="width: 110px;">Cajero</th>
+                        <th>Motivo / Concepto del Gasto</th>
+                        <th style="width: 90px; text-align: right;">Importe</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${gastos.map(g => `
+                        <tr>
+                            <td>#${g.id}</td>
+                            <td>${g.fecha ? g.fecha.substring(11, 16) : '--'}</td>
+                            <td>${g.cajero}</td>
+                            <td>${g.motivo}</td>
+                            <td style="text-align: right; font-weight:700; color:#d97706;">$${g.monto.toFixed(2)}</td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+            `}
+        </div>
+
+        <div class="pdf-pie-documento">
+            Documento emitido por Rosticería POS • Terminal ID: Tableta Punto de Venta • Folios auditados consecutivamente
+        </div>
+    `;
+
+    contenedor.innerHTML = html;
+    Estado.ultimoReportePdfHtml = html;
+    const slugFecha = per.fechaInicio === per.fechaFin ? per.fechaInicio : `${per.fechaInicio}_al_${per.fechaFin}`;
+    Estado.ultimoReportePdfNombre = `Corte_Completo_${slugFecha}`;
+
+    const lblTitulo = document.getElementById('lbl-visor-pdf-titulo');
+    if (lblTitulo) lblTitulo.textContent = `Reporte de Corte - ${subtituloPeriodo}`;
+}
+
+function obtenerHtmlCompletoImpresion(cuerpoHtml) {
+    return `<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Corte de Caja Completo</title>
+    <style>
+        @page { size: A4; margin: 10mm 10mm; }
+        body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; background: #ffffff; color: #0f172a; }
+        .hoja-documento-pdf { width: 100%; box-sizing: border-box; padding: 0; }
+        .pdf-cabecera-negocio { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #e2e8f0; padding-bottom: 16px; margin-bottom: 20px; }
+        .pdf-logo-negocio { max-height: 60px; max-width: 140px; object-fit: contain; }
+        .pdf-nombre-negocio { font-size: 22px; font-weight: 900; margin: 0 0 4px 0; }
+        .pdf-datos-negocio { font-size: 11px; color: #64748b; margin: 0; }
+        .pdf-meta-reporte { text-align: right; }
+        .pdf-badge-reporte { display: inline-block; background: #0f172a; color: #ffffff; font-size: 10px; font-weight: 800; padding: 3px 10px; border-radius: 12px; }
+        .pdf-meta-linea { font-size: 11px; color: #475569; margin: 2px 0; }
+        .pdf-seccion-bloque { margin-bottom: 22px; }
+        .pdf-seccion-titulo { font-size: 13px; font-weight: 800; color: #0f172a; text-transform: uppercase; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 4px; margin-bottom: 10px; }
+        .pdf-grid-metricas { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+        .pdf-metrica-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 12px; }
+        .pdf-metrica-card.destacada { background: #f0fdf4; border-color: #bbf7d0; }
+        .pdf-metrica-card.alerta { background: #fef2f2; border-color: #fecaca; }
+        .pdf-metrica-etiqueta { font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; display: block; margin-bottom: 2px; }
+        .pdf-metrica-valor { font-size: 16px; font-weight: 900; color: #0f172a; }
+        .pdf-metrica-valor.verde { color: #16a34a; }
+        .pdf-metrica-valor.rojo { color: #dc2626; }
+        .pdf-tabla { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 12px; }
+        .pdf-tabla th { background: #f1f5f9; color: #334155; font-weight: 700; text-transform: uppercase; font-size: 10px; padding: 6px 8px; border: 1px solid #e2e8f0; }
+        .pdf-tabla td { padding: 6px 8px; border: 1px solid #e2e8f0; color: #1e293b; }
+        .pdf-tabla tr:nth-child(even) td { background: #fafafa; }
+        .pdf-folio-badge { background: #e0f2fe; color: #0369a1; font-weight: 800; font-size: 10px; padding: 2px 6px; border-radius: 4px; display: inline-block; }
+        .pdf-metodo-badge { font-size: 9px; font-weight: 800; padding: 2px 5px; border-radius: 3px; display: inline-block; }
+        .pdf-metodo-efectivo { background: #dcfce7; color: #15803d; }
+        .pdf-metodo-tarjeta { background: #dbeafe; color: #1d4ed8; }
+        .pdf-metodo-transf { background: #fef3c7; color: #b45309; }
+        .pdf-articulos-lista { font-size: 10px; color: #475569; }
+        .pdf-badge-anulada { background: #fee2e2; color: #b91c1c; font-weight: 800; font-size: 9px; padding: 1px 4px; border-radius: 2px; }
+        .pdf-pie-documento { text-align: center; font-size: 9px; color: #94a3b8; margin-top: 20px; padding-top: 10px; border-top: 1px dashed #e2e8f0; }
+    </style>
+</head>
+<body>
+    <div class="hoja-documento-pdf">${cuerpoHtml}</div>
+</body>
+</html>`;
+}
+
+async function descargarPdfDesdeVisor() {
+    if (!Estado.ultimoReportePdfHtml) {
+        mostrarNotificacion('No hay reporte generado para exportar.', 'error');
+        return;
+    }
+    const htmlCompleto = obtenerHtmlCompletoImpresion(Estado.ultimoReportePdfHtml);
+    const nombre = Estado.ultimoReportePdfNombre || `Corte_${obtenerFechaLocalHoy()}`;
+    mostrarNotificacion('Generando archivo PDF en memoria de la tablet...', 'info');
+    try {
+        const res = await Puente.invocar('exportarPdfCorte', htmlCompleto, nombre);
+        if (res && res.exito) {
+            mostrarNotificacion(res.mensaje, 'exito');
+        } else {
+            mostrarNotificacion('Error exportando PDF: ' + (res?.mensaje || ''), 'error');
+        }
+    } catch (e) {
+        mostrarNotificacion('Error al exportar PDF: ' + e.message, 'error');
+    }
+}
+
+async function imprimirPdfDesdeVisor() {
+    if (!Estado.ultimoReportePdfHtml) {
+        mostrarNotificacion('No hay reporte generado para imprimir.', 'error');
+        return;
+    }
+    const htmlCompleto = obtenerHtmlCompletoImpresion(Estado.ultimoReportePdfHtml);
+    const nombre = Estado.ultimoReportePdfNombre || 'Corte_Completo';
+    try {
+        const res = await Puente.invocar('imprimirPdfCorte', htmlCompleto, nombre);
+        if (res && res.exito) {
+            mostrarNotificacion('Abriendo vista de impresión y guardado PDF...', 'info');
+        } else {
+            mostrarNotificacion('Error: ' + (res?.mensaje || ''), 'error');
+        }
+    } catch (e) {
+        mostrarNotificacion('Error abriendo visor de impresión: ' + e.message, 'error');
+    }
+}
+
+// ----------------------------------------------------
+// 11. UTILIDADES Y NOTIFICACIONES
+// ----------------------------------------------------
+function cerrarModales() {
+    document.querySelectorAll('.modal-fondo').forEach(m => m.classList.add('oculto'));
+}
+
+function mostrarNotificacion(mensaje, tipo = 'info', accion = null) {
+    const cont = document.getElementById('contenedor-notificaciones');
+    if (!cont) return;
+    const toast = document.createElement('div');
+    toast.className = `toast ${tipo}`;
+
+    const textoSpan = document.createElement('span');
+    textoSpan.innerHTML = mensaje;
+    toast.appendChild(textoSpan);
+
+    if (accion && typeof accion.onClick === 'function') {
+        const btnAccion = document.createElement('button');
+        btnAccion.type = 'button';
+        btnAccion.className = 'btn-toast-accion';
+        btnAccion.textContent = accion.texto || 'Reintentar';
+        btnAccion.onclick = (e) => {
+            e.stopPropagation();
+            toast.remove();
+            accion.onClick();
+        };
+        toast.appendChild(btnAccion);
+    }
+
+    cont.appendChild(toast);
+    const duracion = (tipo === 'papel' || tipo === 'error' || accion) ? 8000 : 3200;
+    setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.3s ease';
+        setTimeout(() => toast.remove(), 300);
+    }, duracion);
+}
+
+window.mostrarAlertaSinPapel = function(mensaje, ventaId = null) {
+    const texto = mensaje || '⚠️ ¡La impresora se quedó sin papel! Coloque un nuevo rollo térmico.';
+    if (ventaId) {
+        mostrarNotificacion(texto, 'papel', {
+            texto: '🔄 Reintentar Ticket',
+            onClick: () => reimprimirTicket(ventaId)
+        });
+    } else {
+        mostrarNotificacion(texto, 'papel');
+    }
+};
+
+window.mostrarAlertaImpresion = function(mensaje, ventaId = null) {
+    const texto = mensaje || '⚠️ Ocurrió un problema con la impresora al emitir el ticket.';
+    if (ventaId) {
+        mostrarNotificacion(texto, 'error', {
+            texto: '🔄 Reintentar Ticket',
+            onClick: () => reimprimirTicket(ventaId)
+        });
+    } else {
+        mostrarNotificacion(texto, 'error');
+    }
+};
+
+// Función expuesta para el botón físico "Atrás" de Android
+window.manejarBotonAtras = function() {
+    // Si hay un modal abierto, cerrarlo en vez de salir
+    const modalAbierto = document.querySelector('.modal-fondo:not(.oculto)');
+    if (modalAbierto) {
+        cerrarModales();
+        return;
+    }
+    // Si estamos en un subpanel de admin, volver al mostrador
+    const seccionActiva = document.querySelector('.seccion-vista.activa');
+    if (seccionActiva && seccionActiva.id !== 'vista-ventas') {
+        navegarA('ventas');
+    }
+};
+
+// ----------------------------------------------------
+// 12. SISTEMA DE ACTIVACIÓN POR HARDWARE FINGERPRINT
+// ----------------------------------------------------
+async function verificarLicenciaInicial() {
+    try {
+        const estado = await Puente.invocar('obtenerEstadoLicencia');
+        console.log('[Licencia] Estado inicial recibido:', estado);
+
+        const pantallaActivacion = document.getElementById('pantalla-activacion');
+        const pantallaAcceso = document.getElementById('pantalla-acceso');
+        const lblHwid = document.getElementById('lbl-app-hwid');
+        const linkSoporte = document.getElementById('link-whatsapp-soporte');
+
+        const hwid = (estado && estado.hardwareId) ? estado.hardwareId : await Puente.invocar('obtenerHardwareId');
+        if (lblHwid && hwid) {
+            lblHwid.textContent = hwid;
+            if (linkSoporte) {
+                const mensaje = encodeURIComponent(
+                    `Hola, solicito código de activación para el sistema Rosticería POS.\n` +
+                    `Mi ID de Hardware es: ${hwid}`
+                );
+                linkSoporte.href = `https://wa.me/?text=${mensaje}`;
+            }
+        }
+
+        if (!estado || !estado.activada) {
+            console.warn('[Licencia] Sistema NO activado o expirado. Bloqueando pantalla...');
+            if (pantallaAcceso) pantallaAcceso.classList.add('oculto');
+            const pantallaPrincipal = document.getElementById('pantalla-principal');
+            if (pantallaPrincipal) pantallaPrincipal.classList.add('oculto');
+
+            if (pantallaActivacion) {
+                pantallaActivacion.classList.remove('oculto');
+                pantallaActivacion.classList.add('activa');
+                configurarInputsActivacion();
+            }
+
+            const msgError = document.getElementById('mensaje-error-activacion');
+            if (msgError && estado && estado.mensaje && estado.tipo !== 'SIN_ACTIVAR') {
+                msgError.textContent = estado.mensaje;
+                msgError.classList.remove('oculto');
+            }
+            return false;
+        } else {
+            console.log('[Licencia] Licencia verificada y válida:', estado.tipo);
+            if (pantallaActivacion) {
+                pantallaActivacion.classList.remove('activa');
+                pantallaActivacion.classList.add('oculto');
+            }
+            if (pantallaAcceso) {
+                pantallaAcceso.classList.remove('oculto');
+                pantallaAcceso.classList.add('activa');
+            }
+            verificarSesionInicial();
+            return true;
+        }
+    } catch (err) {
+        console.error('[Licencia] Error durante chequeo:', err);
+        verificarSesionInicial();
+        return true;
+    }
+}
+
+async function copiarHwidApp() {
+    try {
+        let hwid = document.getElementById('lbl-app-hwid')?.textContent;
+        if (!hwid || hwid.includes('0000-0000')) {
+            hwid = await Puente.invocar('obtenerHardwareId');
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(hwid);
+            mostrarNotificacion('¡ID de Hardware copiado al portapapeles!', 'exito');
+        } else {
+            mostrarNotificacion(`ID copiado: ${hwid}`, 'info');
+        }
+    } catch (e) {
+        const hwid = document.getElementById('lbl-app-hwid')?.textContent || '';
+        mostrarNotificacion(`ID: ${hwid}`, 'info');
+    }
+}
+
+// ----------------------------------------------------
+// FORMATEO AUTOMÁTICO DE CÓDIGO DE ACTIVACIÓN (GUIONES AUTOMÁTICOS)
+// ----------------------------------------------------
+function formatearCodigoActivacion(valor, isDeleting = false) {
+    if (!valor) return '';
+    let raw = valor.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!raw) return '';
+
+    // Si el usuario comienza directamente con PERM o fecha (ej: 2026...) sin RPOS, agregarlo
+    if (raw.startsWith('PERM') || (raw.length >= 4 && (raw.startsWith('20') || raw.startsWith('19')) && /^\d+$/.test(raw.slice(0, 4)))) {
+        raw = 'RPOS' + raw;
+    }
+
+    let seg0 = '';
+    let rest = '';
+
+    if (raw.startsWith('RPOS')) {
+        seg0 = 'RPOS';
+        rest = raw.slice(4);
+    } else {
+        if (raw.length <= 4) {
+            return raw;
+        }
+        seg0 = raw.slice(0, 4);
+        rest = raw.slice(4);
+    }
+
+    const partes = [seg0];
+
+    if (rest) {
+        // Tag tipo: si empieza con dígito asumimos fecha YYYYMMDD (hasta 8 dígitos), si no tag alfabético (como PERM, hasta 4 caracteres)
+        const tagLen = /^\d/.test(rest) ? 8 : 4;
+        const tag = rest.slice(0, tagLen);
+        const firma = rest.slice(tagLen, tagLen + 16); // Firma máx 16 caracteres
+
+        partes.push(tag);
+
+        for (let i = 0; i < firma.length; i += 4) {
+            partes.push(firma.slice(i, i + 4));
+        }
+
+        let res = partes.join('-');
+
+        if (!isDeleting) {
+            if (firma.length === 0 && tag.length === tagLen) {
+                res += '-';
+            } else if (firma.length > 0 && firma.length < 16 && firma.length % 4 === 0) {
+                res += '-';
+            }
+        }
+        return res;
+    } else {
+        if (!isDeleting && seg0.length === 4) {
+            return seg0 + '-';
+        }
+        return seg0;
+    }
+}
+
+function configurarFormateoCodigoActivacion(input, onEnterCallback = null) {
+    if (!input || input._formateoActivado) return;
+    input._formateoActivado = true;
+
+    let isDeleting = false;
+
+    input.addEventListener('keydown', (e) => {
+        isDeleting = (e.key === 'Backspace' || e.key === 'Delete');
+
+        if (e.key === 'Enter' && typeof onEnterCallback === 'function') {
+            e.preventDefault();
+            onEnterCallback();
+            return;
+        }
+
+        // Si presiona Backspace y el cursor está justo después de un guion, borrar el guion y el carácter anterior
+        if (e.key === 'Backspace') {
+            const start = input.selectionStart;
+            const end = input.selectionEnd;
+            if (start === end && start > 0 && input.value[start - 1] === '-') {
+                e.preventDefault();
+                const anterior = input.value;
+                const nuevo = anterior.slice(0, start - 2) + anterior.slice(start);
+                input.value = formatearCodigoActivacion(nuevo, true);
+                const nuevoCursor = Math.max(0, start - 2);
+                input.setSelectionRange(nuevoCursor, nuevoCursor);
+            }
+        }
+    });
+
+    input.addEventListener('input', (e) => {
+        const cursorOriginal = input.selectionStart;
+        const valorOriginal = input.value;
+        const fueBorrado = isDeleting || (e.inputType && e.inputType.includes('delete'));
+
+        const valorFormateado = formatearCodigoActivacion(valorOriginal, fueBorrado);
+
+        if (input.value !== valorFormateado) {
+            input.value = valorFormateado;
+
+            // Calcular nueva posición del cursor inteligente
+            const charsAlfanumericosAntes = valorOriginal.slice(0, cursorOriginal).replace(/[^A-Z0-9]/gi, '').length;
+            let nuevoCursor = 0;
+            let cuenta = 0;
+            for (let i = 0; i < valorFormateado.length; i++) {
+                if (/[A-Z0-9]/i.test(valorFormateado[i])) {
+                    cuenta++;
+                }
+                if (cuenta >= charsAlfanumericosAntes) {
+                    nuevoCursor = i + 1;
+                    break;
+                }
+            }
+            if (charsAlfanumericosAntes === 0) nuevoCursor = 0;
+            if (!fueBorrado && nuevoCursor < valorFormateado.length && valorFormateado[nuevoCursor] === '-') {
+                nuevoCursor++;
+            }
+            if (!fueBorrado && valorFormateado.endsWith('-') && nuevoCursor >= valorFormateado.length - 1) {
+                nuevoCursor = valorFormateado.length;
+            }
+
+            input.setSelectionRange(nuevoCursor, nuevoCursor);
+        }
+    });
+
+    input.addEventListener('paste', () => {
+        setTimeout(() => {
+            input.value = formatearCodigoActivacion(input.value, false);
+        }, 0);
+    });
+}
+
+function configurarInputsActivacion() {
+    const inputApp = document.getElementById('txt-clave-activacion');
+    if (inputApp) {
+        configurarFormateoCodigoActivacion(inputApp, activarLicenciaDesdeApp);
+    }
+    const inputModal = document.getElementById('modal-txt-clave-licencia');
+    if (inputModal) {
+        configurarFormateoCodigoActivacion(inputModal, guardarNuevaLicenciaDesdeModal);
+    }
+}
+
+async function pegarClaveActivacionApp() {
+    try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+            const texto = await navigator.clipboard.readText();
+            const input = document.getElementById('txt-clave-activacion');
+            if (input) {
+                input.value = formatearCodigoActivacion(texto.trim(), false);
+                mostrarNotificacion('Código pegado desde el portapapeles', 'info');
+            }
+        } else {
+            mostrarNotificacion('Pegue el código en el campo de texto', 'info');
+        }
+    } catch (e) {
+        mostrarNotificacion('Pegue el código en el campo de texto', 'info');
+    }
+}
+
+async function activarLicenciaDesdeApp() {
+    const input = document.getElementById('txt-clave-activacion');
+    const msgError = document.getElementById('mensaje-error-activacion');
+    const btn = document.getElementById('btn-activar-app');
+    const clave = (input ? input.value : '').trim().toUpperCase();
+
+    if (!clave) {
+        if (msgError) {
+            msgError.textContent = 'Por favor ingrese el código de activación emitido.';
+            msgError.classList.remove('oculto');
+        }
+        mostrarNotificacion('Ingrese el código de activación', 'error');
+        return;
+    }
+
+    if (btn) btn.disabled = true;
+    mostrarNotificacion('Validando código criptográfico...');
+
+    try {
+        const res = await Puente.invocar('activarLicencia', clave);
+        if (btn) btn.disabled = false;
+
+        if (res && res.exito) {
+            mostrarNotificacion('¡Licencia activada con éxito!', 'exito');
+            if (msgError) msgError.classList.add('oculto');
+
+            const pantallaActivacion = document.getElementById('pantalla-activacion');
+            const pantallaAcceso = document.getElementById('pantalla-acceso');
+            if (pantallaActivacion) {
+                pantallaActivacion.classList.remove('activa');
+                pantallaActivacion.classList.add('oculto');
+            }
+            if (pantallaAcceso) {
+                pantallaAcceso.classList.remove('oculto');
+                pantallaAcceso.classList.add('activa');
+            }
+            verificarSesionInicial();
+        } else {
+            const errTxt = res?.mensaje || 'El código no es válido para este dispositivo o está alterado.';
+            if (msgError) {
+                msgError.textContent = errTxt;
+                msgError.classList.remove('oculto');
+            }
+            mostrarNotificacion(errTxt, 'error');
+        }
+    } catch (err) {
+        if (btn) btn.disabled = false;
+        mostrarNotificacion('Error durante activación: ' + (err.message || err), 'error');
+    }
+}
+
+async function cargarInfoLicenciaConfig() {
+    try {
+        const estado = await Puente.invocar('obtenerEstadoLicencia');
+        const inputHwid = document.getElementById('cfg-licencia-hwid');
+        const lblEstado = document.getElementById('cfg-licencia-estado');
+        const lblExp = document.getElementById('cfg-licencia-expiracion');
+
+        if (inputHwid) inputHwid.value = estado.hardwareId || '';
+        if (lblEstado) {
+            if (estado.activada) {
+                lblEstado.textContent = 'ACTIVA (' + (estado.tipo === 'PERPETUA' ? 'PERMANENTE' : 'TEMPORAL') + ')';
+                lblEstado.style.background = 'rgba(16, 185, 129, 0.15)';
+                lblEstado.style.color = '#10b981';
+                lblEstado.style.borderColor = 'rgba(16, 185, 129, 0.3)';
+            } else {
+                lblEstado.textContent = 'INACTIVA / EXPIRADA';
+                lblEstado.style.background = 'rgba(239, 68, 68, 0.15)';
+                lblEstado.style.color = '#ef4444';
+                lblEstado.style.borderColor = 'rgba(239, 68, 68, 0.3)';
+            }
+        }
+        if (lblExp) {
+            if (estado.tipo === 'PERPETUA') {
+                lblExp.textContent = 'De por vida (Sin vencimiento)';
+            } else if (estado.fechaExpiracion) {
+                lblExp.textContent = `Vence el: ${estado.fechaExpiracion} (${estado.diasRestantes != null ? estado.diasRestantes : '--'} días restantes)`;
+            } else {
+                lblExp.textContent = '--';
+            }
+        }
+    } catch (e) {
+        console.error('[Licencia] Error cargando en ajustes:', e);
+    }
+}
+
+function abrirModalCambiarLicencia() {
+    const hwid = document.getElementById('cfg-licencia-hwid')?.value || '';
+    const modalHwid = document.getElementById('modal-licencia-hwid');
+    if (modalHwid) modalHwid.textContent = hwid;
+    const input = document.getElementById('modal-txt-clave-licencia');
+    if (input) input.value = '';
+    const err = document.getElementById('modal-error-licencia');
+    if (err) err.classList.add('oculto');
+    document.getElementById('modal-cambiar-licencia')?.classList.remove('oculto');
+}
+
+async function guardarNuevaLicenciaDesdeModal() {
+    const input = document.getElementById('modal-txt-clave-licencia');
+    const err = document.getElementById('modal-error-licencia');
+    const clave = (input ? input.value : '').trim().toUpperCase();
+
+    if (!clave) {
+        if (err) {
+            err.textContent = 'Ingrese el nuevo código de activación.';
+            err.classList.remove('oculto');
+        }
+        return;
+    }
+
+    try {
+        const res = await Puente.invocar('activarLicencia', clave);
+        if (res && res.exito) {
+            cerrarModales();
+            mostrarNotificacion('¡Nueva clave de licencia registrada correctamente!', 'exito');
+            await cargarInfoLicenciaConfig();
+        } else {
+            if (err) {
+                err.textContent = res?.mensaje || 'El código no es válido para esta tableta.';
+                err.classList.remove('oculto');
+            }
+            mostrarNotificacion('Código no válido', 'error');
+        }
+    } catch (e) {
+        if (err) {
+            err.textContent = 'Error: ' + (e.message || e);
+            err.classList.remove('oculto');
+        }
+    }
+}
+

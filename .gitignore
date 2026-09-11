@@ -1,0 +1,54 @@
+# Built application files
+*.apk
+*.aar
+*.aab
+
+# Files for the ART/Dalvik VM
+*.dex
+
+# Java class files
+*.class
+
+# Generated files / build directories
+build/
+**/build/
+.gradle/
+**/.gradle/
+.kotlin/
+**/.kotlin/
+buildOutputCleanup/
+
+# Local configuration file (sdk path, passwords, keystore)
+local.properties
+**/local.properties
+*.keystore
+*.jks
+
+# Android Studio / IntelliJ IDEA
+.idea/
+*.iml
+.project
+.classpath
+.settings/
+.navigation/
+
+# VS Code
+.vscode/
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+
+# Operating System files
+Thumbs.db
+ehthumbs.db
+[Dd]esktop.ini
+.DS_Store
+
+# Temporary & Log files
+*.log
+*.tmp

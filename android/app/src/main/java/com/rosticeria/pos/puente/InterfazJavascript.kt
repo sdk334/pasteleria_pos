@@ -1,0 +1,1984 @@
+package com.rosticeria.pos.puente
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Environment
+import android.util.Log
+import android.webkit.JavascriptInterface
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import com.rosticeria.pos.MainActivity
+import com.rosticeria.pos.datos.BaseDatosHelper
+import com.rosticeria.pos.impresion.ImpresoraBluetooth
+import com.rosticeria.pos.impresion.ImpresoraEscPos
+import com.rosticeria.pos.impresion.ImpresoraRed
+import com.rosticeria.pos.impresion.ResultadoImpresion
+import com.rosticeria.pos.seguridad.GestorLicencia
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.rosticeria.pos.seguridad.GestorSeguridad
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileWriter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class InterfazJavascript(
+    private val context: Context,
+    private val dbHelper: BaseDatosHelper
+) {
+    private val formatoFecha = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+    private val formatoSoloFecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+
+    // Estado en memoria de la sesión activa
+    private var usuarioActualId: Long? = null
+    private var usuarioActualNombre: String? = null
+    private var usuarioActualRol: String? = null
+
+    // ----------------------------------------------------
+    // SELECCIÓN NATIVA DE LOGO / IMAGEN
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun seleccionarImagenLogo() {
+        (context as? Activity)?.runOnUiThread {
+            (context as? MainActivity)?.abrirSelectorLogoNativo()
+        }
+    }
+
+    // ----------------------------------------------------
+    // AUTENTICACIÓN Y SESIÓN (RF-34, RF-39, RNF-16, RNF-17)
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun autenticarPin(pin: String): String {
+        val respuesta = JSONObject()
+        try {
+            val pinLimpio = pin.trim()
+            android.util.Log.d("RosticeriaPOS", "===> autenticarPin llamado con PIN: '$pinLimpio' (longitud: ${pinLimpio.length})")
+
+            val tiempoBloqueo = GestorSeguridad.verificarBloqueo()
+            if (tiempoBloqueo > 0) {
+                android.util.Log.w("RosticeriaPOS", "Intento rechazado: Sistema bloqueado por $tiempoBloqueo segundos")
+                respuesta.put("exito", false)
+                respuesta.put("bloqueado", true)
+                respuesta.put("tiempoBloqueo", tiempoBloqueo)
+                respuesta.put("mensaje", "Demasiados intentos fallidos. Espere $tiempoBloqueo segundos.")
+                return respuesta.toString()
+            }
+
+            val pinHash = GestorSeguridad.generarHashPin(pinLimpio)
+            android.util.Log.d("RosticeriaPOS", "Hash generado: $pinHash")
+
+            val db = dbHelper.readableDatabase
+            val cursor = db.rawQuery(
+                "SELECT id, nombre, rol, activo FROM usuarios WHERE pin_hash = ? AND activo = 1",
+                arrayOf(pinHash)
+            )
+
+            android.util.Log.d("RosticeriaPOS", "Coincidencias encontradas en DB: ${cursor.count}")
+
+            if (cursor.moveToFirst()) {
+                GestorSeguridad.resetearFallos()
+                val id = cursor.getLong(cursor.getColumnIndexOrThrow("id"))
+                val nombre = cursor.getString(cursor.getColumnIndexOrThrow("nombre"))
+                val rol = cursor.getString(cursor.getColumnIndexOrThrow("rol"))
+                cursor.close()
+
+                usuarioActualId = id
+                usuarioActualNombre = nombre
+                usuarioActualRol = rol
+
+                val usuarioObj = JSONObject().apply {
+                    put("id", id)
+                    put("nombre", nombre)
+                    put("rol", rol)
+                }
+
+                respuesta.put("exito", true)
+                respuesta.put("usuario", usuarioObj)
+                respuesta.put("mensaje", "Bienvenido, $nombre")
+                android.util.Log.i("RosticeriaPOS", "Autenticación EXITOSA para usuario '$nombre' (Rol: $rol, ID: $id)")
+            } else {
+                cursor.close()
+                val bloqueoSegundos = GestorSeguridad.registrarFallo()
+                respuesta.put("exito", false)
+                respuesta.put("bloqueado", bloqueoSegundos > 0)
+                respuesta.put("tiempoBloqueo", bloqueoSegundos)
+                respuesta.put("mensaje", "PIN incorrecto o usuario inactivo.")
+                android.util.Log.w("RosticeriaPOS", "PIN incorrecto. Fallo registrado. Bloqueo restante: $bloqueoSegundos segundos")
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("RosticeriaPOS", "ERROR GRAVE en autenticarPin: ${e.message}", e)
+            respuesta.put("exito", false)
+            respuesta.put("mensaje", "Error interno: ${e.message}")
+        }
+        return respuesta.toString()
+    }
+
+    @JavascriptInterface
+    fun obtenerSesion(): String {
+        val res = JSONObject()
+        if (usuarioActualId != null) {
+            res.put("autenticado", true)
+            res.put("usuario", JSONObject().apply {
+                put("id", usuarioActualId)
+                put("nombre", usuarioActualNombre)
+                put("rol", usuarioActualRol)
+            })
+            // Verificar si hay turno abierto
+            res.put("turnoActivo", JSONObject(obtenerTurnoActivo()))
+        } else {
+            res.put("autenticado", false)
+        }
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun cerrarSesion(): String {
+        usuarioActualId = null
+        usuarioActualNombre = null
+        usuarioActualRol = null
+        return JSONObject().put("exito", true).toString()
+    }
+
+    // ----------------------------------------------------
+    // GESTIÓN DE TURNOS (RF-16, RF-17, RF-21, RF-42)
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun obtenerTurnoActivo(): String {
+        val res = JSONObject()
+        val db = dbHelper.readableDatabase
+        // El turno de caja es único y compartido en la terminal POS para Administrador y Cajeros
+        val cursor = db.rawQuery(
+            """
+            SELECT t.id, t.usuario_id, t.fecha_apertura, t.monto_apertura, t.estado, u.nombre as cajero, u.rol as cajero_rol
+            FROM turnos t
+            JOIN usuarios u ON t.usuario_id = u.id
+            WHERE t.estado = 'ABIERTO' ORDER BY t.id DESC LIMIT 1
+            """.trimIndent(),
+            null
+        )
+
+        if (cursor.moveToFirst()) {
+            val id = cursor.getLong(cursor.getColumnIndexOrThrow("id"))
+            val usuarioId = cursor.getLong(cursor.getColumnIndexOrThrow("usuario_id"))
+            val fechaAperturaStr = cursor.getString(cursor.getColumnIndexOrThrow("fecha_apertura"))
+            val montoApertura = cursor.getDouble(cursor.getColumnIndexOrThrow("monto_apertura"))
+            val estado = cursor.getString(cursor.getColumnIndexOrThrow("estado"))
+            val cajeroNombre = cursor.getString(cursor.getColumnIndexOrThrow("cajero"))
+            val cajeroRol = cursor.getString(cursor.getColumnIndexOrThrow("cajero_rol"))
+
+            var horasAbierto = 0.0
+            var masDe24Horas = false
+            try {
+                val fechaAp = formatoFecha.parse(fechaAperturaStr)
+                if (fechaAp != null) {
+                    val diffMs = System.currentTimeMillis() - fechaAp.time
+                    horasAbierto = diffMs / (1000.0 * 60 * 60)
+                    masDe24Horas = horasAbierto >= 24.0
+                }
+            } catch (e: Exception) {
+                Log.e("RosticeriaPOS", "Error calculando horas de turno: ${e.message}")
+            }
+
+            res.put("existe", true)
+            res.put("id", id)
+            res.put("usuarioId", usuarioId)
+            res.put("cajeroNombre", cajeroNombre)
+            res.put("cajeroRol", cajeroRol)
+            res.put("fechaApertura", fechaAperturaStr)
+            res.put("montoApertura", montoApertura)
+            res.put("estado", estado)
+            res.put("horasAbierto", horasAbierto)
+            res.put("masDe24Horas", masDe24Horas)
+        } else {
+            res.put("existe", false)
+            res.put("masDe24Horas", false)
+            res.put("horasAbierto", 0.0)
+        }
+        cursor.close()
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun abrirTurno(montoApertura: Double): String {
+        val res = JSONObject()
+        val usuarioId = usuarioActualId ?: return res.put("exito", false).put("mensaje", "No hay sesión activa").toString()
+
+        val db = dbHelper.writableDatabase
+        // Validar si ya existe un turno abierto en la caja (sea por admin o cajero)
+        val cursor = db.rawQuery("SELECT id FROM turnos WHERE estado = 'ABIERTO' LIMIT 1", null)
+        if (cursor.moveToFirst()) {
+            cursor.close()
+            return res.put("exito", false).put("mensaje", "Ya existe un turno activo en la caja.").toString()
+        }
+        cursor.close()
+
+        val cv = ContentValues().apply {
+            put("usuario_id", usuarioId)
+            put("fecha_apertura", formatoFecha.format(Date()))
+            put("monto_apertura", montoApertura)
+            put("estado", "ABIERTO")
+        }
+        val turnoId = db.insert("turnos", null, cv)
+        res.put("exito", turnoId > 0)
+        res.put("turnoId", turnoId)
+        res.put("mensaje", "Turno abierto correctamente con fondo de $%.2f".format(montoApertura))
+        return res.toString()
+    }
+
+    /**
+     * Cierre de turno ciego para Cajero (RF-21).
+     * El cajero solo captura el efectivo físico. No se le muestra desglose ni diferencias.
+     */
+    @JavascriptInterface
+    fun cerrarTurnoCiego(efectivoContado: Double): String {
+        val res = JSONObject()
+        val usuarioId = usuarioActualId ?: return res.put("exito", false).put("mensaje", "Sin sesión").toString()
+
+        val db = dbHelper.writableDatabase
+        val cursor = db.rawQuery(
+            "SELECT id, monto_apertura FROM turnos WHERE estado = 'ABIERTO' ORDER BY id DESC LIMIT 1",
+            null
+        )
+        if (!cursor.moveToFirst()) {
+            cursor.close()
+            return res.put("exito", false).put("mensaje", "No hay un turno abierto para cerrar.").toString()
+        }
+
+        val turnoId = cursor.getLong(cursor.getColumnIndexOrThrow("id"))
+        val montoApertura = cursor.getDouble(cursor.getColumnIndexOrThrow("monto_apertura"))
+        cursor.close()
+
+        val fechaCierre = formatoFecha.format(Date())
+
+        // 1. Cerrar el turno
+        val cv = ContentValues().apply {
+            put("fecha_cierre", fechaCierre)
+            put("efectivo_contado", efectivoContado)
+            put("estado", "CERRADO")
+        }
+        db.update("turnos", cv, "id = ?", arrayOf(turnoId.toString()))
+
+        // 2. Calcular corte en segundo plano (para auditoría del Administrador)
+        calcularYGuardarCorteInterno(turnoId, montoApertura, efectivoContado, usuarioId)
+
+        // Limpiar sesión local del cajero
+        usuarioActualId = null
+        usuarioActualNombre = null
+        usuarioActualRol = null
+
+        res.put("exito", true)
+        res.put("mensaje", "Turno cerrado exitosamente. Gracias por su jornada.")
+        return res.toString()
+    }
+
+    /**
+     * Cierre de turno administrativo (RF-22 a RF-26).
+     * Exclusivo para el Administrador. Permite cerrar el turno activo del cajero con conteo en vivo,
+     * registra el corte con auditoría, opcionalmente imprime el ticket de corte y NO cierra la sesión del Administrador.
+     */
+    @JavascriptInterface
+    fun cerrarTurnoAdministrativo(efectivoContado: Double, imprimir: Boolean): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Solo administradores pueden realizar el cierre administrativo.").toString()
+        }
+        val adminId = usuarioActualId ?: 1L
+
+        val db = dbHelper.writableDatabase
+        val cursor = db.rawQuery(
+            """
+            SELECT t.id, t.monto_apertura, t.usuario_id, u.nombre as cajero
+            FROM turnos t
+            JOIN usuarios u ON t.usuario_id = u.id
+            WHERE t.estado = 'ABIERTO' ORDER BY t.id DESC LIMIT 1
+            """.trimIndent(),
+            null
+        )
+        if (!cursor.moveToFirst()) {
+            cursor.close()
+            return res.put("exito", false).put("mensaje", "No hay un turno abierto en la caja para cerrar.").toString()
+        }
+
+        val turnoId = cursor.getLong(cursor.getColumnIndexOrThrow("id"))
+        val montoApertura = cursor.getDouble(cursor.getColumnIndexOrThrow("monto_apertura"))
+        val cajeroNombre = cursor.getString(cursor.getColumnIndexOrThrow("cajero"))
+        cursor.close()
+
+        val fechaCierre = formatoFecha.format(Date())
+
+        // 1. Cerrar el turno en la BD
+        val cv = ContentValues().apply {
+            put("fecha_cierre", fechaCierre)
+            put("efectivo_contado", efectivoContado)
+            put("estado", "CERRADO")
+        }
+        db.update("turnos", cv, "id = ?", arrayOf(turnoId.toString()))
+
+        // 2. Calcular y guardar corte interno para auditoría
+        calcularYGuardarCorteInterno(turnoId, montoApertura, efectivoContado, adminId)
+
+        // 3. Opcional: Imprimir ticket de corte térmico en SEGUNDO PLANO (no bloquea ni congela la UI)
+        if (imprimir) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val resImpr = ejecutarImpresionCorteConResultado(turnoId)
+                    if (!resImpr.exito) {
+                        Log.w("RosticeriaPOS", "Aviso al imprimir ticket de corte: ${resImpr.mensaje}")
+                    }
+                } catch (e: Exception) {
+                    Log.e("RosticeriaPOS", "Error en segundo plano imprimiendo corte administrativo: ${e.message}")
+                }
+            }
+        }
+
+        res.put("exito", true)
+        res.put("turnoId", turnoId)
+        res.put("cajero", cajeroNombre)
+        res.put("impreso", imprimir)
+        res.put("mensaje", "Turno de $cajeroNombre concluido y auditado exitosamente.")
+        return res.toString()
+    }
+
+    /**
+     * Eliminar turno vacío accidental (0 ventas y 0 gastos).
+     * Permite al Administrador descartar jornadas de prueba o abiertas por error para que no ensucien el balance.
+     */
+    @JavascriptInterface
+    fun eliminarTurnoVacio(turnoId: Long): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Solo administradores pueden eliminar turnos.").toString()
+        }
+
+        val db = dbHelper.writableDatabase
+        val curT = db.rawQuery("SELECT id, estado FROM turnos WHERE id = ?", arrayOf(turnoId.toString()))
+        if (!curT.moveToFirst()) {
+            curT.close()
+            return res.put("exito", false).put("mensaje", "Turno no encontrado.").toString()
+        }
+        curT.close()
+
+        // Validar que no tenga ventas
+        val curV = db.rawQuery("SELECT COUNT(*) FROM ventas WHERE turno_id = ?", arrayOf(turnoId.toString()))
+        var numVentas = 0
+        if (curV.moveToFirst()) numVentas = curV.getInt(0)
+        curV.close()
+
+        if (numVentas > 0) {
+            return res.put("exito", false).put("mensaje", "No se puede eliminar un turno con ventas registradas ($numVentas ventas).").toString()
+        }
+
+        // Validar que no tenga gastos
+        val curG = db.rawQuery("SELECT COUNT(*) FROM gastos WHERE turno_id = ?", arrayOf(turnoId.toString()))
+        var numGastos = 0
+        if (curG.moveToFirst()) numGastos = curG.getInt(0)
+        curG.close()
+
+        if (numGastos > 0) {
+            return res.put("exito", false).put("mensaje", "No se puede eliminar un turno con gastos registrados ($numGastos gastos).").toString()
+        }
+
+        db.delete("cortes", "turno_id = ?", arrayOf(turnoId.toString()))
+        val filas = db.delete("turnos", "id = ?", arrayOf(turnoId.toString()))
+
+        res.put("exito", filas > 0)
+        res.put("mensaje", if (filas > 0) "Turno vacío eliminado correctamente." else "No se pudo eliminar el turno.")
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun simularTurno24Horas(): String {
+        val db = dbHelper.writableDatabase
+        val fechaAyer = formatoFecha.format(Date(System.currentTimeMillis() - 26 * 3600 * 1000L))
+        val cv = ContentValues().apply {
+            put("fecha_apertura", fechaAyer)
+        }
+        val filas = db.update("turnos", cv, "estado = 'ABIERTO'", null)
+        return JSONObject().put("exito", filas > 0).put("fecha", fechaAyer).toString()
+    }
+
+    @JavascriptInterface
+    fun restaurarTurnoHoy(): String {
+        val db = dbHelper.writableDatabase
+        val hoy = formatoFecha.format(Date())
+        val cv = ContentValues().apply {
+            put("fecha_apertura", hoy)
+        }
+        val filas = db.update("turnos", cv, "estado = 'ABIERTO'", null)
+        return JSONObject().put("exito", filas > 0).put("fecha", hoy).toString()
+    }
+
+    private fun calcularYGuardarCorteInterno(turnoId: Long, apertura: Double, contado: Double, usuarioId: Long) {
+        val db = dbHelper.writableDatabase
+
+        // Ventas por método de pago (excluyendo anuladas)
+        var totalEfectivo = 0.0
+        var totalTarjeta = 0.0
+        var totalTransferencia = 0.0
+
+        val curVentas = db.rawQuery(
+            "SELECT metodo_pago, SUM(total) as suma FROM ventas WHERE turno_id = ? AND anulada = 0 GROUP BY metodo_pago",
+            arrayOf(turnoId.toString())
+        )
+        while (curVentas.moveToNext()) {
+            val mp = curVentas.getString(0)
+            val suma = curVentas.getDouble(1)
+            when (mp) {
+                "EFECTIVO" -> totalEfectivo = suma
+                "TARJETA" -> totalTarjeta = suma
+                "TRANSFERENCIA" -> totalTransferencia = suma
+            }
+        }
+        curVentas.close()
+
+        // Total gastos
+        var totalGastos = 0.0
+        val curGastos = db.rawQuery(
+            "SELECT SUM(monto) FROM gastos WHERE turno_id = ?",
+            arrayOf(turnoId.toString())
+        )
+        if (curGastos.moveToFirst()) {
+            totalGastos = curGastos.getDouble(0)
+        }
+        curGastos.close()
+
+        val esperado = apertura + totalEfectivo - totalGastos
+        val diferencia = contado - esperado
+
+        val cv = ContentValues().apply {
+            put("turno_id", turnoId)
+            put("total_ventas_efectivo", totalEfectivo)
+            put("total_ventas_tarjeta", totalTarjeta)
+            put("total_ventas_transferencia", totalTransferencia)
+            put("total_gastos", totalGastos)
+            put("efectivo_esperado", esperado)
+            put("efectivo_contado", contado)
+            put("diferencia", diferencia)
+            put("generado_en", formatoFecha.format(Date()))
+            put("generado_por_usuario_id", usuarioId)
+        }
+        db.insertWithOnConflict("cortes", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    // ----------------------------------------------------
+    // CATÁLOGO DE PRODUCTOS (RF-01 a RF-05)
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun obtenerProductos(): String {
+        val lista = JSONArray()
+        val db = dbHelper.readableDatabase
+        val cursor = db.rawQuery(
+            "SELECT id, nombre, categoria, precio, disponible, modificadores FROM productos WHERE (activo IS NULL OR activo = 1) ORDER BY categoria ASC, nombre ASC",
+            null
+        )
+        while (cursor.moveToNext()) {
+            val obj = JSONObject().apply {
+                put("id", cursor.getLong(0))
+                put("nombre", cursor.getString(1))
+                put("categoria", cursor.getString(2))
+                put("precio", cursor.getDouble(3))
+                put("disponible", cursor.getInt(4) == 1)
+                put("modificadores", cursor.getString(5))
+            }
+            lista.put(obj)
+        }
+        cursor.close()
+        return lista.toString()
+    }
+
+    @JavascriptInterface
+    fun guardarProducto(productoJson: String): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Solo administradores pueden modificar el catálogo.").toString()
+        }
+
+        val obj = JSONObject(productoJson)
+        val id = if (obj.has("id")) obj.getLong("id") else null
+        val nombre = obj.getString("nombre")
+        val categoria = obj.getString("categoria")
+        val precio = obj.getDouble("precio")
+        val disponible = if (obj.optBoolean("disponible", true)) 1 else 0
+        val mods = obj.optString("modificadores", "[]")
+
+        val db = dbHelper.writableDatabase
+        val cv = ContentValues().apply {
+            put("nombre", nombre)
+            put("categoria", categoria)
+            put("precio", precio)
+            put("disponible", disponible)
+            put("modificadores", mods)
+            put("activo", 1)
+        }
+
+        val guardado = if (id != null && id > 0) {
+            db.update("productos", cv, "id = ?", arrayOf(id.toString())) > 0
+        } else {
+            db.insert("productos", null, cv) > 0
+        }
+
+        res.put("exito", guardado)
+        res.put("mensaje", "Producto guardado correctamente.")
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun cambiarDisponibilidadProducto(productoId: Long, disponible: Boolean): String {
+        val db = dbHelper.writableDatabase
+        val cv = ContentValues().apply { put("disponible", if (disponible) 1 else 0) }
+        val filas = db.update("productos", cv, "id = ?", arrayOf(productoId.toString()))
+        return JSONObject().put("exito", filas > 0).toString()
+    }
+
+    /**
+     * Elimina un producto del catálogo respetando la integridad de las ventas pasadas.
+     * Si el producto tiene ventas previas, se marca como inactivo (soft-delete) para que
+     * no aparezca en catálogo ni en cobro, pero sus folios, totales y tickets anteriores
+     * permanezcan 100% intactos. Si nunca fue vendido, se borra físicamente.
+     */
+    @JavascriptInterface
+    fun eliminarProducto(productoId: Long): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Solo administradores pueden eliminar productos del catálogo.").toString()
+        }
+
+        val db = dbHelper.writableDatabase
+
+        // 1. Obtener nombre del producto
+        val curP = db.rawQuery("SELECT nombre FROM productos WHERE id = ?", arrayOf(productoId.toString()))
+        if (!curP.moveToFirst()) {
+            curP.close()
+            return res.put("exito", false).put("mensaje", "El producto no existe o ya fue eliminado.").toString()
+        }
+        val nombreProd = curP.getString(0)
+        curP.close()
+
+        // 2. Comprobar si tiene ventas históricas asociadas en detalles_venta
+        val curV = db.rawQuery("SELECT COUNT(*) FROM detalles_venta WHERE producto_id = ?", arrayOf(productoId.toString()))
+        var numVentas = 0
+        if (curV.moveToFirst()) {
+            numVentas = curV.getInt(0)
+        }
+        curV.close()
+
+        if (numVentas > 0) {
+            // Protección de integridad contable y de tickets pasados (Soft delete)
+            val cv = ContentValues().apply {
+                put("activo", 0)
+                put("disponible", 0)
+            }
+            val filas = db.update("productos", cv, "id = ?", arrayOf(productoId.toString()))
+            res.put("exito", filas > 0)
+            res.put("mensaje", "Producto \"$nombreProd\" retirado del catálogo. Su historial de ventas anteriores ($numVentas registros) permanece intacto.")
+        } else {
+            // Si nunca se ha vendido, se elimina de la base de datos
+            val filas = db.delete("productos", "id = ?", arrayOf(productoId.toString()))
+            res.put("exito", filas > 0)
+            res.put("mensaje", "Producto \"$nombreProd\" eliminado correctamente del catálogo.")
+        }
+
+        return res.toString()
+    }
+
+    // ----------------------------------------------------
+    // MÓDULO DE COBRO / VENTAS (RF-06 a RF-15, RF-41)
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun registrarVenta(datosJson: String): String {
+        val res = JSONObject()
+        val usuarioId = usuarioActualId ?: return res.put("exito", false).put("mensaje", "Sin sesión activa").toString()
+
+        val db = dbHelper.writableDatabase
+
+        // 1. Validar turno abierto obligatorio en la caja
+        val curTurno = db.rawQuery(
+            "SELECT id, fecha_apertura FROM turnos WHERE estado = 'ABIERTO' ORDER BY id DESC LIMIT 1",
+            null
+        )
+        if (!curTurno.moveToFirst()) {
+            curTurno.close()
+            return res.put("exito", false).put("mensaje", "No se pueden registrar ventas sin un turno de caja abierto.").toString()
+        }
+        val turnoId = curTurno.getLong(0)
+        val fechaAperturaStr = curTurno.getString(1)
+        curTurno.close()
+
+        // 1.1 Validar límite de 24 horas continuas
+        try {
+            val fechaAp = formatoFecha.parse(fechaAperturaStr)
+            if (fechaAp != null) {
+                val diffMs = System.currentTimeMillis() - fechaAp.time
+                val horas = diffMs / (1000.0 * 60 * 60)
+                if (horas >= 24.0) {
+                    return res.put("exito", false)
+                        .put("turnoExcedido24h", true)
+                        .put("mensaje", "El turno de caja lleva más de 24 horas abierto (desde $fechaAperturaStr). Es obligatorio realizar el cierre de caja para continuar recibiendo órdenes.")
+                        .toString()
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("RosticeriaPOS", "Error validando duración de turno en venta: ${e.message}")
+        }
+
+        val json = JSONObject(datosJson)
+        val total = json.getDouble("total")
+        val metodoPago = json.getString("metodoPago")
+        val montoRecibido = json.optDouble("montoRecibido", total)
+        val cambio = json.optDouble("cambio", 0.0)
+        val items = json.getJSONArray("items")
+
+        if (items.length() == 0) {
+            return res.put("exito", false).put("mensaje", "El carrito está vacío.").toString()
+        }
+
+        db.beginTransaction()
+        try {
+            // 2. Obtener siguiente folio consecutivo atómico (RF-41)
+            var folio = 1L
+            val curFolio = db.rawQuery("SELECT MAX(folio) FROM ventas", null)
+            if (curFolio.moveToFirst() && !curFolio.isNull(0)) {
+                folio = curFolio.getLong(0) + 1
+            }
+            curFolio.close()
+
+            val fecha = formatoFecha.format(Date())
+
+            val cvVenta = ContentValues().apply {
+                put("folio", folio)
+                put("turno_id", turnoId)
+                put("usuario_id", usuarioId)
+                put("fecha", fecha)
+                put("total", total)
+                put("metodo_pago", metodoPago)
+                put("monto_recibido", montoRecibido)
+                put("cambio", cambio)
+                put("anulada", 0)
+            }
+            val ventaId = db.insert("ventas", null, cvVenta)
+
+            // 3. Guardar detalles
+            for (i in 0 until items.length()) {
+                val itm = items.getJSONObject(i)
+                val cvDet = ContentValues().apply {
+                    put("venta_id", ventaId)
+                    put("producto_id", itm.getLong("productoId"))
+                    put("nombre_producto", itm.getString("nombre"))
+                    put("cantidad", itm.getInt("cantidad"))
+                    put("precio_unitario", itm.getDouble("precioUnitario"))
+                    put("subtotal", itm.getDouble("subtotal"))
+                    put("notas", itm.optString("notas", ""))
+                }
+                db.insert("detalles_venta", null, cvDet)
+            }
+
+            db.setTransactionSuccessful()
+            res.put("exito", true)
+            res.put("folio", folio)
+            res.put("ventaId", ventaId)
+            // 4. Intentar imprimir el ticket con timeout rápido (RF-15, RNF-15)
+            val resImpr = ejecutarImpresionVentaConResultado(ventaId)
+            res.put("impreso", resImpr.exito)
+            res.put("sinPapel", resImpr.sinPapel)
+            res.put("mensajeImpresion", resImpr.mensaje)
+
+            if (resImpr.exito) {
+                res.put("mensaje", "Venta registrada con folio #$folio e impresa con éxito.")
+            } else {
+                res.put("mensaje", "Venta registrada con folio #$folio, pero ocurrió un problema al imprimir: ${resImpr.mensaje}")
+            }
+
+        } catch (e: Exception) {
+            e.printStackTrace()
+            res.put("exito", false)
+            res.put("mensaje", "Error al registrar venta: ${e.localizedMessage}")
+        } finally {
+            db.endTransaction()
+        }
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun anularVenta(ventaId: Long, motivo: String): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Solo un Administrador puede anular ventas.").toString()
+        }
+        val db = dbHelper.writableDatabase
+        val cv = ContentValues().apply { put("anulada", 1) }
+        val f = db.update("ventas", cv, "id = ?", arrayOf(ventaId.toString()))
+        res.put("exito", f > 0)
+        res.put("mensaje", if (f > 0) "Venta anulada correctamente." else "No se encontró la venta.")
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun obtenerHistorialVentas(turnoId: Long): String {
+        val lista = JSONArray()
+        val db = dbHelper.readableDatabase
+        val cursor = db.rawQuery(
+            """
+            SELECT v.id, v.folio, v.fecha, v.total, v.metodo_pago, v.anulada, u.nombre as cajero
+            FROM ventas v
+            JOIN usuarios u ON v.usuario_id = u.id
+            WHERE v.turno_id = ?
+            ORDER BY v.id DESC
+            """.trimIndent(),
+            arrayOf(turnoId.toString())
+        )
+        while (cursor.moveToNext()) {
+            val obj = JSONObject().apply {
+                put("id", cursor.getLong(0))
+                put("folio", cursor.getLong(1))
+                put("fecha", cursor.getString(2))
+                put("total", cursor.getDouble(3))
+                put("metodoPago", cursor.getString(4))
+                put("anulada", cursor.getInt(5) == 1)
+                put("cajero", cursor.getString(6))
+            }
+            lista.put(obj)
+        }
+        cursor.close()
+        return lista.toString()
+    }
+
+    // ----------------------------------------------------
+    // GASTOS (RF-18, RF-20)
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun registrarGasto(motivo: String, monto: Double): String {
+        val res = JSONObject()
+        val usuarioId = usuarioActualId ?: return res.put("exito", false).put("mensaje", "Sin sesión").toString()
+
+        val db = dbHelper.writableDatabase
+        val curTurno = db.rawQuery(
+            "SELECT id FROM turnos WHERE estado = 'ABIERTO' ORDER BY id DESC LIMIT 1",
+            null
+        )
+        if (!curTurno.moveToFirst()) {
+            curTurno.close()
+            return res.put("exito", false).put("mensaje", "Se requiere un turno abierto para registrar gastos.").toString()
+        }
+        val turnoId = curTurno.getLong(0)
+        curTurno.close()
+
+        val cv = ContentValues().apply {
+            put("turno_id", turnoId)
+            put("usuario_id", usuarioId)
+            put("motivo", motivo)
+            put("monto", monto)
+            put("fecha", formatoFecha.format(Date()))
+            put("modificado_por_admin", 0)
+        }
+        val id = db.insert("gastos", null, cv)
+        res.put("exito", id > 0)
+        res.put("mensaje", "Gasto de $%.2f registrado.".format(monto))
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun obtenerGastosTurno(turnoId: Long): String {
+        val lista = JSONArray()
+        val db = dbHelper.readableDatabase
+        val cursor = db.rawQuery(
+            "SELECT g.id, g.motivo, g.monto, g.fecha, u.nombre as cajero, g.modificado_por_admin FROM gastos g JOIN usuarios u ON g.usuario_id = u.id WHERE g.turno_id = ? ORDER BY g.id DESC",
+            arrayOf(turnoId.toString())
+        )
+        while (cursor.moveToNext()) {
+            val obj = JSONObject().apply {
+                put("id", cursor.getLong(0))
+                put("motivo", cursor.getString(1))
+                put("monto", cursor.getDouble(2))
+                put("fecha", cursor.getString(3))
+                put("cajero", cursor.getString(4))
+                put("modificadoPorAdmin", cursor.getInt(5) == 1)
+            }
+            lista.put(obj)
+        }
+        cursor.close()
+        return lista.toString()
+    }
+
+    @JavascriptInterface
+    fun modificarGasto(gastoId: Long, motivo: String, monto: Double): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Solo el Administrador puede modificar gastos (RF-18).").toString()
+        }
+        val db = dbHelper.writableDatabase
+        val cv = ContentValues().apply {
+            put("motivo", motivo)
+            put("monto", monto)
+            put("modificado_por_admin", 1)
+        }
+        val filas = db.update("gastos", cv, "id = ?", arrayOf(gastoId.toString()))
+        res.put("exito", filas > 0)
+        res.put("mensaje", if (filas > 0) "Gasto modificado correctamente." else "No se encontró el gasto.")
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun eliminarGasto(gastoId: Long): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Solo el Administrador puede eliminar gastos (RF-18).").toString()
+        }
+        val db = dbHelper.writableDatabase
+        val filas = db.delete("gastos", "id = ?", arrayOf(gastoId.toString()))
+        res.put("exito", filas > 0)
+        res.put("mensaje", if (filas > 0) "Gasto eliminado correctamente." else "No se encontró el gasto.")
+        return res.toString()
+    }
+
+    // ----------------------------------------------------
+    // CORTE DE CAJA (ADMINISTRADOR) (RF-22 a RF-26)
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun obtenerCorteTurno(turnoId: Long): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Acceso denegado: solo Administradores.").toString()
+        }
+
+        val db = dbHelper.readableDatabase
+        val curTurno = db.rawQuery(
+            "SELECT t.id, t.fecha_apertura, t.fecha_cierre, t.monto_apertura, t.efectivo_contado, t.estado, u.nombre as cajero FROM turnos t JOIN usuarios u ON t.usuario_id = u.id WHERE t.id = ?",
+            arrayOf(turnoId.toString())
+        )
+        if (!curTurno.moveToFirst()) {
+            curTurno.close()
+            return res.put("exito", false).put("mensaje", "Turno no encontrado").toString()
+        }
+
+        val cajero = curTurno.getString(curTurno.getColumnIndexOrThrow("cajero"))
+        val apertura = curTurno.getString(curTurno.getColumnIndexOrThrow("fecha_apertura"))
+        val cierre = curTurno.getString(curTurno.getColumnIndexOrThrow("fecha_cierre")) ?: "En curso"
+        val montoInicial = curTurno.getDouble(curTurno.getColumnIndexOrThrow("monto_apertura"))
+        val contado = curTurno.getDouble(curTurno.getColumnIndexOrThrow("efectivo_contado"))
+        val estado = curTurno.getString(curTurno.getColumnIndexOrThrow("estado"))
+        curTurno.close()
+
+        // Ventas por método de pago
+        var vEf = 0.0
+        var vTar = 0.0
+        var vTrans = 0.0
+        val curVentas = db.rawQuery(
+            "SELECT metodo_pago, SUM(total) FROM ventas WHERE turno_id = ? AND anulada = 0 GROUP BY metodo_pago",
+            arrayOf(turnoId.toString())
+        )
+        while (curVentas.moveToNext()) {
+            when (curVentas.getString(0)) {
+                "EFECTIVO" -> vEf = curVentas.getDouble(1)
+                "TARJETA" -> vTar = curVentas.getDouble(1)
+                "TRANSFERENCIA" -> vTrans = curVentas.getDouble(1)
+            }
+        }
+        curVentas.close()
+
+        // Gastos
+        var gastos = 0.0
+        val curG = db.rawQuery("SELECT SUM(monto) FROM gastos WHERE turno_id = ?", arrayOf(turnoId.toString()))
+        if (curG.moveToFirst()) gastos = curG.getDouble(0)
+        curG.close()
+
+        val esperado = montoInicial + vEf - gastos
+        val diferencia = if (estado == "ABIERTO") 0.0 else (contado - esperado)
+
+        res.put("exito", true)
+        res.put("turnoId", turnoId)
+        res.put("cajero", cajero)
+        res.put("apertura", apertura)
+        res.put("cierre", cierre)
+        res.put("estado", estado)
+        res.put("montoApertura", montoInicial)
+        res.put("ventasEfectivo", vEf)
+        res.put("ventasTarjeta", vTar)
+        res.put("ventasTransferencia", vTrans)
+        res.put("totalVentas", vEf + vTar + vTrans)
+        res.put("totalGastos", gastos)
+        res.put("efectivoEsperado", esperado)
+        res.put("efectivoContado", contado)
+        res.put("diferencia", diferencia)
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun modificarValoresCorte(turnoId: Long, nuevoMontoApertura: Double, nuevoEfectivoContado: Double): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Solo administradores pueden modificar valores del corte (RF-25).").toString()
+        }
+        val db = dbHelper.writableDatabase
+        val cv = ContentValues().apply {
+            put("monto_apertura", nuevoMontoApertura)
+            put("efectivo_contado", nuevoEfectivoContado)
+        }
+        val f = db.update("turnos", cv, "id = ?", arrayOf(turnoId.toString()))
+        if (f > 0) {
+            val adminId = usuarioActualId ?: 1L
+            calcularYGuardarCorteInterno(turnoId, nuevoMontoApertura, nuevoEfectivoContado, adminId)
+        }
+        res.put("exito", f > 0)
+        res.put("mensaje", if (f > 0) "Valores de corte actualizados." else "Turno no encontrado.")
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun obtenerCorteConsolidadoDia(fechaStr: String): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Acceso denegado: solo Administradores.").toString()
+        }
+
+        val fechaFiltro = if (fechaStr.isNotBlank()) fechaStr.trim() else formatoSoloFecha.format(Date())
+        val db = dbHelper.readableDatabase
+
+        val curTurnos = db.rawQuery(
+            """
+            SELECT t.id, t.fecha_apertura, t.fecha_cierre, t.monto_apertura, t.efectivo_contado, t.estado, u.nombre as cajero
+            FROM turnos t
+            JOIN usuarios u ON t.usuario_id = u.id
+            WHERE date(t.fecha_apertura) = ?
+            ORDER BY t.id ASC
+            """.trimIndent(),
+            arrayOf(fechaFiltro)
+        )
+
+        var montoInicialTotal = 0.0
+        var contadoTotal = 0.0
+        var totalTurnos = 0
+        var hayTurnosAbiertos = false
+
+        while (curTurnos.moveToNext()) {
+            totalTurnos++
+            montoInicialTotal += curTurnos.getDouble(3)
+            val estado = curTurnos.getString(5)
+            if (estado == "ABIERTO") {
+                hayTurnosAbiertos = true
+            } else {
+                contadoTotal += curTurnos.getDouble(4)
+            }
+        }
+        curTurnos.close()
+
+        var vEf = 0.0
+        var vTar = 0.0
+        var vTrans = 0.0
+        val curVentas = db.rawQuery(
+            """
+            SELECT metodo_pago, SUM(total)
+            FROM ventas
+            WHERE date(fecha) = ? AND anulada = 0
+            GROUP BY metodo_pago
+            """.trimIndent(),
+            arrayOf(fechaFiltro)
+        )
+        while (curVentas.moveToNext()) {
+            when (curVentas.getString(0)) {
+                "EFECTIVO" -> vEf = curVentas.getDouble(1)
+                "TARJETA" -> vTar = curVentas.getDouble(1)
+                "TRANSFERENCIA" -> vTrans = curVentas.getDouble(1)
+            }
+        }
+        curVentas.close()
+
+        var totalGastos = 0.0
+        var cantidadGastos = 0
+        val curGastos = db.rawQuery(
+            "SELECT SUM(monto), COUNT(*) FROM gastos WHERE date(fecha) = ?",
+            arrayOf(fechaFiltro)
+        )
+        if (curGastos.moveToFirst()) {
+            if (!curGastos.isNull(0)) totalGastos = curGastos.getDouble(0)
+            if (!curGastos.isNull(1)) cantidadGastos = curGastos.getInt(1)
+        }
+        curGastos.close()
+
+        var cantidadVentas = 0
+        val curCantVentas = db.rawQuery(
+            "SELECT COUNT(*) FROM ventas WHERE date(fecha) = ? AND anulada = 0",
+            arrayOf(fechaFiltro)
+        )
+        if (curCantVentas.moveToFirst()) {
+            cantidadVentas = curCantVentas.getInt(0)
+        }
+        curCantVentas.close()
+
+        val esperado = montoInicialTotal + vEf - totalGastos
+        val diferencia = if (hayTurnosAbiertos) 0.0 else (contadoTotal - esperado)
+
+        res.put("exito", true)
+        res.put("esConsolidado", true)
+        res.put("fecha", fechaFiltro)
+        res.put("totalTurnos", totalTurnos)
+        res.put("hayTurnosAbiertos", hayTurnosAbiertos)
+        res.put("cajero", "Consolidado ($totalTurnos turnos)")
+        res.put("apertura", "$fechaFiltro (Todos los turnos)")
+        res.put("cierre", if (hayTurnosAbiertos) "Turnos aún abiertos" else "Cerrados")
+        res.put("estado", if (hayTurnosAbiertos) "ABIERTO" else "CERRADO")
+        res.put("montoApertura", montoInicialTotal)
+        res.put("ventasEfectivo", vEf)
+        res.put("ventasTarjeta", vTar)
+        res.put("ventasTransferencia", vTrans)
+        res.put("totalVentas", vEf + vTar + vTrans)
+        res.put("totalGastos", totalGastos)
+        res.put("cantidadGastos", cantidadGastos)
+        res.put("cantidadVentas", cantidadVentas)
+        res.put("efectivoEsperado", esperado)
+        res.put("efectivoContado", contadoTotal)
+        res.put("diferencia", diferencia)
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun obtenerHistorialVentasDia(fechaStr: String): String {
+        val lista = JSONArray()
+        val fechaFiltro = if (fechaStr.isNotBlank()) fechaStr.trim() else formatoSoloFecha.format(Date())
+        val db = dbHelper.readableDatabase
+        val cursor = db.rawQuery(
+            """
+            SELECT v.id, v.folio, v.fecha, v.total, v.metodo_pago, v.anulada, u.nombre as cajero
+            FROM ventas v
+            JOIN usuarios u ON v.usuario_id = u.id
+            WHERE date(v.fecha) = ?
+            ORDER BY v.id DESC
+            """.trimIndent(),
+            arrayOf(fechaFiltro)
+        )
+        while (cursor.moveToNext()) {
+            val obj = JSONObject().apply {
+                put("id", cursor.getLong(0))
+                put("folio", cursor.getLong(1))
+                put("fecha", cursor.getString(2))
+                put("total", cursor.getDouble(3))
+                put("metodoPago", cursor.getString(4))
+                put("anulada", cursor.getInt(5) == 1)
+                put("cajero", cursor.getString(6))
+            }
+            lista.put(obj)
+        }
+        cursor.close()
+        return lista.toString()
+    }
+
+    @JavascriptInterface
+    fun obtenerGastosDia(fechaStr: String): String {
+        val lista = JSONArray()
+        val fechaFiltro = if (fechaStr.isNotBlank()) fechaStr.trim() else formatoSoloFecha.format(Date())
+        val db = dbHelper.readableDatabase
+        val cursor = db.rawQuery(
+            "SELECT g.id, g.motivo, g.monto, g.fecha, u.nombre as cajero, g.modificado_por_admin FROM gastos g JOIN usuarios u ON g.usuario_id = u.id WHERE date(g.fecha) = ? ORDER BY g.id DESC",
+            arrayOf(fechaFiltro)
+        )
+        while (cursor.moveToNext()) {
+            val obj = JSONObject().apply {
+                put("id", cursor.getLong(0))
+                put("motivo", cursor.getString(1))
+                put("monto", cursor.getDouble(2))
+                put("fecha", cursor.getString(3))
+                put("cajero", cursor.getString(4))
+                put("modificadoPorAdmin", cursor.getInt(5) == 1)
+            }
+            lista.put(obj)
+        }
+        cursor.close()
+        return lista.toString()
+    }
+
+    @JavascriptInterface
+    fun obtenerListaTurnos(): String {
+        val arr = JSONArray()
+        val db = dbHelper.readableDatabase
+        val cursor = db.rawQuery(
+            """
+            SELECT t.id, u.nombre, t.fecha_apertura, t.fecha_cierre, t.estado, t.monto_apertura,
+                   (SELECT COUNT(*) FROM ventas WHERE turno_id = t.id) as cant_ventas,
+                   (SELECT COUNT(*) FROM gastos WHERE turno_id = t.id) as cant_gastos,
+                   t.efectivo_contado
+            FROM turnos t
+            JOIN usuarios u ON t.usuario_id = u.id
+            ORDER BY t.id DESC LIMIT 40
+            """.trimIndent(),
+            null
+        )
+        while (cursor.moveToNext()) {
+            val cantVentas = cursor.getInt(6)
+            val cantGastos = cursor.getInt(7)
+            val obj = JSONObject().apply {
+                put("id", cursor.getLong(0))
+                put("cajero", cursor.getString(1))
+                put("fechaApertura", cursor.getString(2))
+                put("fechaCierre", cursor.getString(3) ?: "En curso")
+                put("estado", cursor.getString(4))
+                put("montoApertura", cursor.getDouble(5))
+                put("cantVentas", cantVentas)
+                put("cantGastos", cantGastos)
+                put("efectivoContado", if (cursor.isNull(8)) JSONObject.NULL else cursor.getDouble(8))
+                put("esVacio", cantVentas == 0 && cantGastos == 0)
+            }
+            arr.put(obj)
+        }
+        cursor.close()
+        return arr.toString()
+    }
+
+    // ----------------------------------------------------
+    // IMPRESIÓN TÉRMICA ESC/POS (RF-27 a RF-31, RF-45, RF-46)
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun reimprimirTicketVenta(ventaId: Long): String {
+        return try {
+            val res = ejecutarImpresionVentaConResultado(ventaId)
+            JSONObject()
+                .put("exito", res.exito)
+                .put("mensaje", res.mensaje)
+                .put("sinPapel", res.sinPapel)
+                .toString()
+        } catch (e: Exception) {
+            JSONObject().put("exito", false).put("mensaje", e.localizedMessage).put("sinPapel", false).toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun imprimirCorteCaja(turnoId: Long): String {
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return JSONObject().put("exito", false).put("mensaje", "Solo administradores pueden imprimir corte.").toString()
+        }
+        return try {
+            val res = ejecutarImpresionCorteConResultado(turnoId)
+            JSONObject()
+                .put("exito", res.exito)
+                .put("mensaje", res.mensaje)
+                .put("sinPapel", res.sinPapel)
+                .toString()
+        } catch (e: Exception) {
+            JSONObject().put("exito", false).put("mensaje", e.localizedMessage).put("sinPapel", false).toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun imprimirCorteConsolidadoDia(fechaStr: String): String {
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return JSONObject().put("exito", false).put("mensaje", "Solo administradores pueden imprimir corte consolidado.").toString()
+        }
+        return try {
+            val res = ejecutarImpresionCorteConsolidadoConResultado(fechaStr)
+            JSONObject()
+                .put("exito", res.exito)
+                .put("mensaje", res.mensaje)
+                .put("sinPapel", res.sinPapel)
+                .toString()
+        } catch (e: Exception) {
+            JSONObject().put("exito", false).put("mensaje", e.localizedMessage).put("sinPapel", false).toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun obtenerImpresorasBluetooth(): String {
+        val array = JSONArray()
+        return try {
+            val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            val adapter = bluetoothManager?.adapter ?: BluetoothAdapter.getDefaultAdapter()
+
+            if (adapter == null) {
+                return JSONObject()
+                    .put("exito", false)
+                    .put("mensaje", "La tablet no cuenta con soporte Bluetooth.")
+                    .put("dispositivos", array)
+                    .toString()
+            }
+
+            if (!adapter.isEnabled) {
+                return JSONObject()
+                    .put("exito", false)
+                    .put("mensaje", "El Bluetooth está desactivado. Actívelo en los Ajustes de la tablet.")
+                    .put("dispositivos", array)
+                    .toString()
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                    (context as? Activity)?.runOnUiThread {
+                        ActivityCompat.requestPermissions(
+                            context as Activity,
+                            arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN),
+                            101
+                        )
+                    }
+                    return JSONObject()
+                        .put("exito", false)
+                        .put("mensaje", "Permiso Bluetooth no concedido en Android.")
+                        .put("dispositivos", array)
+                        .toString()
+                }
+            }
+
+            @SuppressLint("MissingPermission")
+            val bondedDevices: Set<BluetoothDevice> = adapter.bondedDevices ?: emptySet()
+
+            for (device in bondedDevices) {
+                @SuppressLint("MissingPermission")
+                val nombre = device.name ?: "Dispositivo Bluetooth"
+                val mac = device.address ?: ""
+                if (mac.isNotBlank()) {
+                    val item = JSONObject().apply {
+                        put("nombre", nombre)
+                        put("mac", mac)
+                    }
+                    array.put(item)
+                }
+            }
+
+            JSONObject()
+                .put("exito", true)
+                .put("mensaje", if (array.length() > 0) "Impresoras encontradas" else "No se encontraron dispositivos vinculados. Vincule su impresora en Ajustes -> Bluetooth de Android.")
+                .put("dispositivos", array)
+                .toString()
+        } catch (e: SecurityException) {
+            Log.e("RosticeriaPOS", "Permiso Bluetooth denegado: ${e.message}")
+            JSONObject().put("exito", false).put("mensaje", "Permiso Bluetooth denegado.").put("dispositivos", array).toString()
+        } catch (e: Exception) {
+            Log.e("RosticeriaPOS", "Error al listar impresoras Bluetooth: ${e.message}", e)
+            JSONObject().put("exito", false).put("mensaje", "Error: ${e.localizedMessage}").put("dispositivos", array).toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun probarImpresora(): String {
+        return probarImpresora("")
+    }
+
+    @JavascriptInterface
+    fun probarImpresora(macParam: String): String {
+        val config = JSONObject(obtenerConfiguracion())
+        val nombreNegocio = config.optString("negocio_nombre", "ROSTICERIA POS")
+        val tipo = config.optString("impresora_tipo", "BLUETOOTH")
+        var mac = macParam.trim()
+        if (mac.isBlank()) {
+            mac = config.optString("impresora_mac", "").trim()
+        } else {
+            // Guardar la MAC automáticamente en la base de datos para persistirla de inmediato
+            try {
+                val db = dbHelper.writableDatabase
+                val cv = ContentValues().apply {
+                    put("valor", mac)
+                }
+                val filas = db.update("configuracion", cv, "clave = 'impresora_mac'", null)
+                if (filas == 0) {
+                    cv.put("clave", "impresora_mac")
+                    db.insert("configuracion", null, cv)
+                }
+            } catch (e: Exception) {
+                Log.e("RosticeriaPOS", "Error actualizando MAC: ${e.message}")
+            }
+        }
+        val ip = config.optString("impresora_ip", "192.168.1.200")
+        val puerto = config.optInt("impresora_puerto", 9100)
+        val ancho = config.optInt("impresora_ancho", 58)
+        val columnas = ImpresoraEscPos.resolverColumnas(ancho)
+
+        if (tipo == "BLUETOOTH" && mac.isBlank()) {
+            return JSONObject()
+                .put("exito", false)
+                .put("mensaje", "No hay impresora Bluetooth seleccionada. Elige una en la lista desplegable.")
+                .toString()
+        }
+
+        val itemsPrueba = listOf(
+            ImpresoraEscPos.FilaItem(1, "Pollo Entero Rosticero", 195.0, 195.0, "Prueba de impresión exitosa")
+        )
+        val pieAdicional = config.optString("negocio_mensaje_adicional", "")
+        val pie = config.optString("negocio_mensaje", "Configuración validada")
+        val bytes = ImpresoraEscPos.generarTicketVenta(
+            nombreNegocio, "IMPRESIÓN DE PRUEBA", "TEST OK", pie, pieAdicional,
+            9999L, formatoFecha.format(Date()), usuarioActualNombre ?: "Admin",
+            itemsPrueba, 195.0, "EFECTIVO", 200.0, 5.0, columnas
+        )
+
+        val resultado = if (tipo == "BLUETOOTH") {
+            ImpresoraBluetooth.imprimirConResultado(mac, bytes)
+        } else {
+            ImpresoraRed.imprimirConResultado(ip, puerto, bytes)
+        }
+
+        return JSONObject()
+            .put("exito", resultado.exito)
+            .put("mensaje", resultado.mensaje)
+            .put("sinPapel", resultado.sinPapel)
+            .toString()
+    }
+
+    private fun ejecutarImpresionVenta(ventaId: Long): Boolean {
+        return ejecutarImpresionVentaConResultado(ventaId).exito
+    }
+
+    private fun ejecutarImpresionVentaConResultado(ventaId: Long): ResultadoImpresion {
+        val db = dbHelper.readableDatabase
+        val curVenta = db.rawQuery(
+            """
+            SELECT v.folio, v.fecha, v.total, v.metodo_pago, v.monto_recibido, v.cambio, u.nombre as cajero
+            FROM ventas v
+            JOIN usuarios u ON v.usuario_id = u.id
+            WHERE v.id = ?
+            """.trimIndent(),
+            arrayOf(ventaId.toString())
+        )
+        if (!curVenta.moveToFirst()) {
+            curVenta.close()
+            return ResultadoImpresion(false, "Venta no encontrada")
+        }
+
+        val folio = curVenta.getLong(0)
+        val fecha = curVenta.getString(1)
+        val total = curVenta.getDouble(2)
+        val metodoPago = curVenta.getString(3)
+        val recibido = curVenta.getDouble(4)
+        val cambio = curVenta.getDouble(5)
+        val cajero = curVenta.getString(6)
+        curVenta.close()
+
+        val items = mutableListOf<ImpresoraEscPos.FilaItem>()
+        val curDet = db.rawQuery(
+            "SELECT cantidad, nombre_producto, precio_unitario, subtotal, notas FROM detalles_venta WHERE venta_id = ?",
+            arrayOf(ventaId.toString())
+        )
+        while (curDet.moveToNext()) {
+            items.add(
+                ImpresoraEscPos.FilaItem(
+                    curDet.getInt(0),
+                    curDet.getString(1),
+                    curDet.getDouble(2),
+                    curDet.getDouble(3),
+                    curDet.getString(4)
+                )
+            )
+        }
+        curDet.close()
+
+        val config = JSONObject(obtenerConfiguracion())
+        val nombreNegocio = config.optString("negocio_nombre", "ROSTICERÍA")
+        val direccion = config.optString("negocio_direccion", "")
+        val telefono = config.optString("negocio_telefono", "")
+        val pie = config.optString("negocio_mensaje", "¡Gracias por su compra!")
+        val pieAdicional = config.optString("negocio_mensaje_adicional", "")
+        val tipo = config.optString("impresora_tipo", "BLUETOOTH")
+        val mac = config.optString("impresora_mac", "")
+        val ip = config.optString("impresora_ip", "")
+        val puerto = config.optInt("impresora_puerto", 9100)
+        val ancho = config.optInt("impresora_ancho", 58)
+        val columnas = ImpresoraEscPos.resolverColumnas(ancho)
+
+        val bytes = ImpresoraEscPos.generarTicketVenta(
+            nombreNegocio, direccion, telefono, pie, pieAdicional, folio, fecha, cajero,
+            items, total, metodoPago, recibido, cambio, columnas
+        )
+
+        return if (tipo == "BLUETOOTH") {
+            ImpresoraBluetooth.imprimirConResultado(mac, bytes)
+        } else {
+            ImpresoraRed.imprimirConResultado(ip, puerto, bytes)
+        }
+    }
+
+    private fun ejecutarImpresionCorte(turnoId: Long): Boolean {
+        return ejecutarImpresionCorteConResultado(turnoId).exito
+    }
+
+    private fun ejecutarImpresionCorteConResultado(turnoId: Long): ResultadoImpresion {
+        val corteInfo = JSONObject(obtenerCorteTurno(turnoId))
+        if (!corteInfo.optBoolean("exito", false)) {
+            return ResultadoImpresion(false, "No se pudo obtener información del turno")
+        }
+
+        val config = JSONObject(obtenerConfiguracion())
+        val nombreNegocio = config.optString("negocio_nombre", "ROSTICERÍA")
+        val tipo = config.optString("impresora_tipo", "BLUETOOTH")
+        val mac = config.optString("impresora_mac", "")
+        val ip = config.optString("impresora_ip", "")
+        val puerto = config.optInt("impresora_puerto", 9100)
+        val ancho = config.optInt("impresora_ancho", 58)
+        val columnas = ImpresoraEscPos.resolverColumnas(ancho)
+
+        val bytes = ImpresoraEscPos.generarTicketCorte(
+            nombreNegocio,
+            turnoId,
+            corteInfo.getString("cajero"),
+            corteInfo.getString("apertura"),
+            corteInfo.getString("cierre"),
+            corteInfo.getDouble("montoApertura"),
+            corteInfo.getDouble("ventasEfectivo"),
+            corteInfo.getDouble("ventasTarjeta"),
+            corteInfo.getDouble("ventasTransferencia"),
+            corteInfo.getDouble("totalGastos"),
+            corteInfo.getDouble("efectivoEsperado"),
+            corteInfo.getDouble("efectivoContado"),
+            corteInfo.getDouble("diferencia"),
+            usuarioActualNombre ?: "Admin",
+            columnas
+        )
+
+        return if (tipo == "BLUETOOTH") {
+            ImpresoraBluetooth.imprimirConResultado(mac, bytes)
+        } else {
+            ImpresoraRed.imprimirConResultado(ip, puerto, bytes)
+        }
+    }
+
+    private fun ejecutarImpresionCorteConsolidado(fechaStr: String): Boolean {
+        return ejecutarImpresionCorteConsolidadoConResultado(fechaStr).exito
+    }
+
+    private fun ejecutarImpresionCorteConsolidadoConResultado(fechaStr: String): ResultadoImpresion {
+        val corteInfo = JSONObject(obtenerCorteConsolidadoDia(fechaStr))
+        if (!corteInfo.optBoolean("exito", false)) {
+            return ResultadoImpresion(false, "No se pudo obtener el consolidado del día")
+        }
+
+        val config = JSONObject(obtenerConfiguracion())
+        val nombreNegocio = config.optString("negocio_nombre", "ROSTICERÍA")
+        val tipo = config.optString("impresora_tipo", "BLUETOOTH")
+        val mac = config.optString("impresora_mac", "")
+        val ip = config.optString("impresora_ip", "")
+        val puerto = config.optInt("impresora_puerto", 9100)
+        val ancho = config.optInt("impresora_ancho", 58)
+        val columnas = ImpresoraEscPos.resolverColumnas(ancho)
+
+        val bytes = ImpresoraEscPos.generarTicketCorteConsolidado(
+            nombreNegocio,
+            corteInfo.getString("fecha"),
+            corteInfo.getInt("totalTurnos"),
+            corteInfo.getDouble("montoApertura"),
+            corteInfo.getDouble("ventasEfectivo"),
+            corteInfo.getDouble("ventasTarjeta"),
+            corteInfo.getDouble("ventasTransferencia"),
+            corteInfo.getDouble("totalGastos"),
+            corteInfo.getDouble("efectivoEsperado"),
+            corteInfo.getDouble("efectivoContado"),
+            corteInfo.getDouble("diferencia"),
+            usuarioActualNombre ?: "Admin",
+            columnas
+        )
+
+        return if (tipo == "BLUETOOTH") {
+            ImpresoraBluetooth.imprimirConResultado(mac, bytes)
+        } else {
+            ImpresoraRed.imprimirConResultado(ip, puerto, bytes)
+        }
+    }
+
+    private fun notificarAlertaPapel(mensaje: String, ventaId: Long? = null) {
+        (context as? Activity)?.runOnUiThread {
+            val safeMsg = mensaje.replace("'", "\\'")
+            val script = if (ventaId != null) {
+                "if (typeof window.mostrarAlertaSinPapel === 'function') { window.mostrarAlertaSinPapel('$safeMsg', $ventaId); } else if (typeof window.mostrarNotificacion === 'function') { window.mostrarNotificacion('$safeMsg', 'papel'); }"
+            } else {
+                "if (typeof window.mostrarNotificacion === 'function') { window.mostrarNotificacion('$safeMsg', 'papel'); }"
+            }
+            (context as? MainActivity)?.ejecutarJsEnWebView(script)
+        }
+    }
+
+    private fun notificarAlertaImpresion(mensaje: String, ventaId: Long? = null) {
+        (context as? Activity)?.runOnUiThread {
+            val safeMsg = mensaje.replace("'", "\\'")
+            val script = if (ventaId != null) {
+                "if (typeof window.mostrarAlertaImpresion === 'function') { window.mostrarAlertaImpresion('$safeMsg', $ventaId); } else if (typeof window.mostrarNotificacion === 'function') { window.mostrarNotificacion('$safeMsg', 'error'); }"
+            } else {
+                "if (typeof window.mostrarNotificacion === 'function') { window.mostrarNotificacion('$safeMsg', 'error'); }"
+            }
+            (context as? MainActivity)?.ejecutarJsEnWebView(script)
+        }
+    }
+
+    // ----------------------------------------------------
+    // CONFIGURACIÓN DEL SISTEMA (RF-32, RF-46)
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun obtenerConfiguracion(): String {
+        val res = JSONObject()
+        val db = dbHelper.readableDatabase
+        val cursor = db.rawQuery("SELECT clave, valor FROM configuracion", null)
+        while (cursor.moveToNext()) {
+            res.put(cursor.getString(0), cursor.getString(1))
+        }
+        cursor.close()
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun guardarConfiguracion(configJson: String): String {
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return JSONObject().put("exito", false).put("mensaje", "Solo administradores.").toString()
+        }
+        val db = dbHelper.writableDatabase
+        val obj = JSONObject(configJson)
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.getString(k)
+            val cv = ContentValues().apply {
+                put("clave", k)
+                put("valor", v)
+            }
+            db.insertWithOnConflict("configuracion", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+        }
+        return JSONObject().put("exito", true).put("mensaje", "Configuración guardada correctamente.").toString()
+    }
+
+    // ----------------------------------------------------
+    // GESTIÓN DE USUARIOS (RF-35, RF-36)
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun obtenerUsuarios(): String {
+        val lista = JSONArray()
+        if (usuarioActualRol != "ADMINISTRADOR") return lista.toString()
+
+        val db = dbHelper.readableDatabase
+        val cursor = db.rawQuery("SELECT id, nombre, rol, activo FROM usuarios ORDER BY id ASC", null)
+        while (cursor.moveToNext()) {
+            val obj = JSONObject().apply {
+                put("id", cursor.getLong(0))
+                put("nombre", cursor.getString(1))
+                put("rol", cursor.getString(2))
+                put("activo", cursor.getInt(3) == 1)
+            }
+            lista.put(obj)
+        }
+        cursor.close()
+        return lista.toString()
+    }
+
+    @JavascriptInterface
+    fun guardarUsuario(jsonStr: String): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Solo administradores.").toString()
+        }
+        val obj = JSONObject(jsonStr)
+        val id = if (obj.has("id")) obj.getLong("id") else null
+        val nombre = obj.getString("nombre")
+        val rol = obj.getString("rol")
+        val pin = obj.optString("pin", "")
+
+        val db = dbHelper.writableDatabase
+        val cv = ContentValues().apply {
+            put("nombre", nombre)
+            put("rol", rol)
+            if (pin.isNotBlank()) {
+                put("pin_hash", GestorSeguridad.generarHashPin(pin))
+            }
+        }
+
+        val guardado = if (id != null && id > 0) {
+            db.update("usuarios", cv, "id = ?", arrayOf(id.toString())) > 0
+        } else {
+            if (pin.isBlank()) return res.put("exito", false).put("mensaje", "El PIN es obligatorio para nuevos usuarios.").toString()
+            cv.put("activo", 1)
+            db.insert("usuarios", null, cv) > 0
+        }
+
+        res.put("exito", guardado)
+        res.put("mensaje", "Usuario guardado exitosamente.")
+        return res.toString()
+    }
+
+    // ----------------------------------------------------
+    // EXPORTACIÓN CSV A MEMORIA DE LA TABLET (RF-44, RNF-20)
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun exportarCsv(fechaInicio: String, fechaFin: String): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Solo administradores.").toString()
+        }
+
+        try {
+            val dirDescargas = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val carpetaApp = File(dirDescargas, "RosticeriaPOS")
+            if (!carpetaApp.exists()) carpetaApp.mkdirs()
+
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            val archivoVentas = File(carpetaApp, "Ventas_${timestamp}.csv")
+            val archivoGastos = File(carpetaApp, "Gastos_${timestamp}.csv")
+
+            val db = dbHelper.readableDatabase
+
+            // 1. Exportar Ventas
+            val fwV = FileWriter(archivoVentas)
+            fwV.append("ID,Folio,Fecha,Total,MetodoPago,Anulada,Cajero\n")
+            val curV = db.rawQuery(
+                "SELECT v.id, v.folio, v.fecha, v.total, v.metodo_pago, v.anulada, u.nombre FROM ventas v JOIN usuarios u ON v.usuario_id = u.id WHERE date(v.fecha) BETWEEN ? AND ? ORDER BY v.id ASC",
+                arrayOf(fechaInicio, fechaFin)
+            )
+            while (curV.moveToNext()) {
+                fwV.append("${curV.getLong(0)},${curV.getLong(1)},\"${curV.getString(2)}\",${curV.getDouble(3)},${curV.getString(4)},${curV.getInt(5)},\"${curV.getString(6)}\"\n")
+            }
+            curV.close()
+            fwV.flush()
+            fwV.close()
+
+            // 2. Exportar Gastos
+            val fwG = FileWriter(archivoGastos)
+            fwG.append("ID,TurnoID,Motivo,Monto,Fecha,Cajero\n")
+            val curG = db.rawQuery(
+                "SELECT g.id, g.turno_id, g.motivo, g.monto, g.fecha, u.nombre FROM gastos g JOIN usuarios u ON g.usuario_id = u.id WHERE date(g.fecha) BETWEEN ? AND ? ORDER BY g.id ASC",
+                arrayOf(fechaInicio, fechaFin)
+            )
+            while (curG.moveToNext()) {
+                fwG.append("${curG.getLong(0)},${curG.getLong(1)},\"${curG.getString(2)}\",${curG.getDouble(3)},\"${curG.getString(4)}\",\"${curG.getString(5)}\"\n")
+            }
+            curG.close()
+            fwG.flush()
+            fwG.close()
+
+            // 3. Exportar Cortes (RF-44)
+            val archivoCortes = File(carpetaApp, "Cortes_${timestamp}.csv")
+            val fwC = FileWriter(archivoCortes)
+            fwC.append("ID,TurnoID,VentasEfectivo,VentasTarjeta,VentasTransferencia,TotalGastos,EfectivoEsperado,EfectivoContado,Diferencia,GeneradoEn,Usuario\n")
+            val curC = db.rawQuery(
+                "SELECT c.id, c.turno_id, c.total_ventas_efectivo, c.total_ventas_tarjeta, c.total_ventas_transferencia, c.total_gastos, c.efectivo_esperado, c.efectivo_contado, c.diferencia, c.generado_en, u.nombre FROM cortes c JOIN usuarios u ON c.generado_por_usuario_id = u.id WHERE date(c.generado_en) BETWEEN ? AND ? ORDER BY c.id ASC",
+                arrayOf(fechaInicio, fechaFin)
+            )
+            while (curC.moveToNext()) {
+                fwC.append("${curC.getLong(0)},${curC.getLong(1)},${curC.getDouble(2)},${curC.getDouble(3)},${curC.getDouble(4)},${curC.getDouble(5)},${curC.getDouble(6)},${curC.getDouble(7)},${curC.getDouble(8)},\"${curC.getString(9)}\",\"${curC.getString(10)}\"\n")
+            }
+            curC.close()
+            fwC.flush()
+            fwC.close()
+
+            res.put("exito", true)
+            res.put("rutaArchivos", carpetaApp.absolutePath)
+            res.put("mensaje", "3 archivos exportados (Ventas, Gastos, Cortes) en: Descargas/RosticeriaPOS")
+        } catch (e: Exception) {
+            e.printStackTrace()
+            res.put("exito", false)
+            res.put("mensaje", "Error exportando CSV: ${e.localizedMessage}")
+        }
+        return res.toString()
+    }
+
+    // ----------------------------------------------------
+    // GENERACIÓN Y VISUALIZACIÓN DE CORTE COMPLETO EN PDF
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun obtenerDatosCorteCompleto(fechaInicio: String, fechaFin: String, turnoIdFiltro: Long): String {
+        val res = JSONObject()
+        val db = dbHelper.readableDatabase
+
+        // 1. Configuración del negocio
+        val negObj = JSONObject()
+        val curCfg = db.rawQuery("SELECT clave, valor FROM configuracion", null)
+        while (curCfg.moveToNext()) {
+            negObj.put(curCfg.getString(0), curCfg.getString(1))
+        }
+        curCfg.close()
+        res.put("negocio", negObj)
+
+        val whereTurnos: String
+        val argsTurnos: Array<String>?
+        val whereVentas: String
+        val argsVentas: Array<String>
+        val whereGastos: String
+        val argsGastos: Array<String>
+
+        val fIni = if (fechaInicio.isNotBlank()) fechaInicio.trim() else formatoSoloFecha.format(Date())
+        val fFin = if (fechaFin.isNotBlank()) fechaFin.trim() else fIni
+
+        if (turnoIdFiltro > 0) {
+            whereTurnos = "WHERE t.id = ?"
+            argsTurnos = arrayOf(turnoIdFiltro.toString())
+            whereVentas = "WHERE v.turno_id = ?"
+            argsVentas = arrayOf(turnoIdFiltro.toString())
+            whereGastos = "WHERE g.turno_id = ?"
+            argsGastos = arrayOf(turnoIdFiltro.toString())
+        } else {
+            whereTurnos = "WHERE date(t.fecha_apertura) BETWEEN ? AND ?"
+            argsTurnos = arrayOf(fIni, fFin)
+            whereVentas = "WHERE date(v.fecha) BETWEEN ? AND ?"
+            argsVentas = arrayOf(fIni, fFin)
+            whereGastos = "WHERE date(g.fecha) BETWEEN ? AND ?"
+            argsGastos = arrayOf(fIni, fFin)
+        }
+
+        // 2. Turnos
+        val arrTurnos = JSONArray()
+        var montoAperturaTotal = 0.0
+        var efectivoContadoTotal = 0.0
+        var hayTurnosAbiertos = false
+        val curT = db.rawQuery(
+            """
+            SELECT t.id, t.fecha_apertura, t.fecha_cierre, t.monto_apertura, t.efectivo_contado, t.estado, u.nombre as cajero
+            FROM turnos t JOIN usuarios u ON t.usuario_id = u.id
+            $whereTurnos ORDER BY t.id ASC
+            """.trimIndent(),
+            argsTurnos
+        )
+        while (curT.moveToNext()) {
+            val estadoTurno = curT.getString(5)
+            if (estadoTurno == "ABIERTO") {
+                hayTurnosAbiertos = true
+            }
+            val tObj = JSONObject().apply {
+                put("id", curT.getLong(0))
+                put("fechaApertura", curT.getString(1))
+                put("fechaCierre", curT.getString(2) ?: "En curso")
+                put("montoApertura", curT.getDouble(3))
+                put("efectivoContado", if (curT.isNull(4)) JSONObject.NULL else curT.getDouble(4))
+                put("estado", estadoTurno)
+                put("cajero", curT.getString(6))
+            }
+            montoAperturaTotal += curT.getDouble(3)
+            if (!curT.isNull(4)) {
+                efectivoContadoTotal += curT.getDouble(4)
+            }
+            arrTurnos.put(tObj)
+        }
+        curT.close()
+        res.put("turnos", arrTurnos)
+        res.put("hayTurnosAbiertos", hayTurnosAbiertos)
+
+        // 3. Ventas con folios y artículos
+        val arrVentas = JSONArray()
+        var vEfectivo = 0.0
+        var vTarjeta = 0.0
+        var vTransf = 0.0
+        var vTotal = 0.0
+        var vAnuladas = 0.0
+        var cantVentasActivas = 0
+
+        val curV = db.rawQuery(
+            """
+            SELECT v.id, v.folio, v.turno_id, v.fecha, v.total, v.metodo_pago, v.monto_recibido, v.cambio, v.anulada, u.nombre as cajero
+            FROM ventas v JOIN usuarios u ON v.usuario_id = u.id
+            $whereVentas ORDER BY v.folio ASC
+            """.trimIndent(),
+            argsVentas
+        )
+        while (curV.moveToNext()) {
+            val vId = curV.getLong(0)
+            val folio = curV.getLong(1)
+            val turnoId = curV.getLong(2)
+            val fecha = curV.getString(3)
+            val total = curV.getDouble(4)
+            val metodo = curV.getString(5)
+            val recibido = curV.getDouble(6)
+            val cambio = curV.getDouble(7)
+            val anulada = curV.getInt(8) == 1
+            val cajero = curV.getString(9)
+
+            if (!anulada) {
+                cantVentasActivas++
+                vTotal += total
+                when (metodo) {
+                    "EFECTIVO" -> vEfectivo += total
+                    "TARJETA" -> vTarjeta += total
+                    "TRANSFERENCIA" -> vTransf += total
+                }
+            } else {
+                vAnuladas += total
+            }
+
+            val arrItems = JSONArray()
+            val curDet = db.rawQuery(
+                "SELECT nombre_producto, cantidad, precio_unitario, subtotal, notas FROM detalles_venta WHERE venta_id = ? ORDER BY id ASC",
+                arrayOf(vId.toString())
+            )
+            while (curDet.moveToNext()) {
+                arrItems.put(JSONObject().apply {
+                    put("nombre", curDet.getString(0))
+                    put("cantidad", curDet.getInt(1))
+                    put("precio", curDet.getDouble(2))
+                    put("subtotal", curDet.getDouble(3))
+                    put("notas", curDet.getString(4) ?: "")
+                })
+            }
+            curDet.close()
+
+            val vObj = JSONObject().apply {
+                put("id", vId)
+                put("folio", folio)
+                put("turnoId", turnoId)
+                put("fecha", fecha)
+                put("total", total)
+                put("metodoPago", metodo)
+                put("montoRecibido", recibido)
+                put("cambio", cambio)
+                put("anulada", anulada)
+                put("cajero", cajero)
+                put("items", arrItems)
+            }
+            arrVentas.put(vObj)
+        }
+        curV.close()
+        res.put("ventas", arrVentas)
+
+        // 4. Gastos
+        val arrGastos = JSONArray()
+        var totalGastos = 0.0
+        val curG = db.rawQuery(
+            """
+            SELECT g.id, g.turno_id, g.motivo, g.monto, g.fecha, u.nombre as cajero
+            FROM gastos g JOIN usuarios u ON g.usuario_id = u.id
+            $whereGastos ORDER BY g.id ASC
+            """.trimIndent(),
+            argsGastos
+        )
+        while (curG.moveToNext()) {
+            val monto = curG.getDouble(3)
+            totalGastos += monto
+            arrGastos.put(JSONObject().apply {
+                put("id", curG.getLong(0))
+                put("turnoId", curG.getLong(1))
+                put("motivo", curG.getString(2))
+                put("monto", monto)
+                put("fecha", curG.getString(4))
+                put("cajero", curG.getString(5))
+            })
+        }
+        curG.close()
+        res.put("gastos", arrGastos)
+
+        // 5. Resumen Financiero
+        val esperado = montoAperturaTotal + vEfectivo - totalGastos
+        val diferencia = if (hayTurnosAbiertos || efectivoContadoTotal <= 0.0) 0.0 else (efectivoContadoTotal - esperado)
+
+        val resFin = JSONObject().apply {
+            put("montoAperturaTotal", montoAperturaTotal)
+            put("totalVentasEfectivo", vEfectivo)
+            put("totalVentasTarjeta", vTarjeta)
+            put("totalVentasTransferencia", vTransf)
+            put("totalVentas", vTotal)
+            put("totalVentasAnuladas", vAnuladas)
+            put("totalGastos", totalGastos)
+            put("efectivoEsperado", esperado)
+            put("efectivoContado", efectivoContadoTotal)
+            put("diferencia", diferencia)
+            put("cantidadVentas", cantVentasActivas)
+            put("hayTurnosAbiertos", hayTurnosAbiertos)
+        }
+        res.put("resumen", resFin)
+
+        res.put("periodo", JSONObject().apply {
+            put("fechaInicio", fIni)
+            put("fechaFin", fFin)
+            put("turnoId", turnoIdFiltro)
+            put("fechaEmision", formatoFecha.format(Date()))
+        })
+
+        res.put("exito", true)
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun imprimirPdfCorte(htmlContent: String, titulo: String): String {
+        val activity = context as? Activity ?: return JSONObject().put("exito", false).put("mensaje", "Contexto inválido").toString()
+        activity.runOnUiThread {
+            try {
+                val tempWebView = WebView(context)
+                tempWebView.settings.javaScriptEnabled = false
+                tempWebView.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) {
+                        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                        if (printManager != null) {
+                            val printAdapter = tempWebView.createPrintDocumentAdapter(titulo)
+                            val printAttributes = PrintAttributes.Builder()
+                                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                                .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                                .build()
+                            printManager.print(titulo, printAdapter, printAttributes)
+                        }
+                    }
+                }
+                tempWebView.loadDataWithBaseURL("https://appassets.androidplatform.net/assets/web/", htmlContent, "text/html", "UTF-8", null)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        return JSONObject().put("exito", true).put("mensaje", "Abriendo visor de impresión / PDF del sistema...").toString()
+    }
+
+    @JavascriptInterface
+    fun exportarPdfCorte(htmlContent: String, nombreArchivo: String): String {
+        return imprimirPdfCorte(htmlContent, nombreArchivo)
+    }
+
+    // ----------------------------------------------------
+    // SISTEMA DE ACTIVACIÓN Y LICENCIA POR HARDWARE FINGERPRINT
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun obtenerEstadoLicencia(): String {
+        val respuesta = JSONObject()
+        try {
+            val estado = GestorLicencia.obtenerEstado(context, dbHelper.readableDatabase)
+            respuesta.put("activada", estado.activada)
+            respuesta.put("hardwareId", estado.hardwareId)
+            respuesta.put("tipo", estado.tipo)
+            respuesta.put("fechaExpiracion", estado.fechaExpiracion ?: JSONObject.NULL)
+            respuesta.put("mensaje", estado.mensaje)
+            respuesta.put("diasRestantes", estado.diasRestantes ?: JSONObject.NULL)
+        } catch (e: Exception) {
+            val hwid = GestorLicencia.obtenerHardwareId(context)
+            respuesta.put("activada", false)
+            respuesta.put("hardwareId", hwid)
+            respuesta.put("tipo", "ERROR")
+            respuesta.put("fechaExpiracion", JSONObject.NULL)
+            respuesta.put("mensaje", "Error al verificar licencia: ${e.message}")
+        }
+        return respuesta.toString()
+    }
+
+    @JavascriptInterface
+    fun obtenerHardwareId(): String {
+        return GestorLicencia.obtenerHardwareId(context)
+    }
+
+    @JavascriptInterface
+    fun activarLicencia(clave: String): String {
+        val respuesta = JSONObject()
+        try {
+            val (exito, mensaje) = GestorLicencia.activar(context, dbHelper.writableDatabase, clave)
+            respuesta.put("exito", exito)
+            respuesta.put("mensaje", mensaje)
+            if (exito) {
+                val estado = GestorLicencia.obtenerEstado(context, dbHelper.readableDatabase)
+                respuesta.put("tipo", estado.tipo)
+                respuesta.put("fechaExpiracion", estado.fechaExpiracion ?: JSONObject.NULL)
+                respuesta.put("diasRestantes", estado.diasRestantes ?: JSONObject.NULL)
+            }
+        } catch (e: Exception) {
+            respuesta.put("exito", false)
+            respuesta.put("mensaje", "Error en proceso de activación: ${e.message}")
+        }
+        return respuesta.toString()
+    }
+
+    @JavascriptInterface
+    fun desactivarLicencia(): String {
+        val respuesta = JSONObject()
+        try {
+            val exito = GestorLicencia.desactivar(dbHelper.writableDatabase)
+            respuesta.put("exito", exito)
+            respuesta.put("mensaje", if (exito) "Licencia desactivada correctamente." else "No se pudo desactivar la licencia.")
+        } catch (e: Exception) {
+            respuesta.put("exito", false)
+            respuesta.put("mensaje", "Error: ${e.message}")
+        }
+        return respuesta.toString()
+    }
+}

@@ -892,8 +892,9 @@
 
             <div class="modal-acciones" style="margin-top: 20px;">
                 <button type="button" class="btn-cancelar" onclick="cerrarModales()">Cancelar</button>
-                <button type="button" class="btn-modal-confirmar" id="btn-confirmar-cierre-admin" style="background-color: var(--color-dorado); color: #000;" onclick="confirmarCierreAdministrativo()">
-                    <span>🧾</span> Guardar Corte de Caja
+                <button type="button" class="btn-modal-confirmar btn-corte-admin-confirmar" id="btn-confirmar-cierre-admin" onclick="confirmarCierreAdministrativo()">
+                    <span class="btn-corte-icono">🧾</span>
+                    <span>Guardar Corte de Caja</span>
                 </button>
             </div>
         </div>
@@ -948,9 +949,9 @@
             </div>
             <div class="modal-acciones" style="margin-top: 24px;">
                 <button type="button" class="btn-cancelar" onclick="cerrarModales()">Entendido</button>
-                <button type="button" class="btn-modal-confirmar admin-only"
-                    style="background-color: var(--color-dorado); color: #000;" onclick="solicitarCierreTurno()">
-                    <span>🧾</span> Realizar Corte de Caja
+                <button type="button" class="btn-modal-confirmar btn-corte-alerta-24h admin-only" onclick="solicitarCierreTurno()">
+                    <span class="btn-corte-icono">🧾</span>
+                    <span>Realizar Corte de Caja</span>
                 </button>
             </div>
         </div>

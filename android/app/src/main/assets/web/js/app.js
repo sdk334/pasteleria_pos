@@ -186,7 +186,7 @@ async function iniciarSesionUsuario() {
         // Aplicar permisos visuales según rol (RF-36)
         const esAdmin = Estado.usuario.rol === 'ADMINISTRADOR';
         document.querySelectorAll('.admin-only').forEach(el => {
-            el.style.display = esAdmin ? 'inline-flex' : 'none';
+            el.style.display = esAdmin ? '' : 'none';
         });
 
         // Cargar configuración de negocio
@@ -272,19 +272,31 @@ function turnoExcede24Horas(turno) {
 function solicitarCierreTurno() {
     cerrarModales();
     if (Estado.usuario && Estado.usuario.rol === 'ADMINISTRADOR') {
-        if (Estado.turno && Estado.turno.existe) {
+        navegarA('corte');
+        if (Estado.turno && (Estado.turno.id || Estado.turno.existe)) {
             abrirModalCierreAdministrativo();
         } else {
             mostrarModalAperturaTurno();
         }
     } else {
-        mostrarNotificacion('El corte de caja y cierre de turno debe ser realizado por el Administrador.', 'alerta');
+        if (Estado.turno && (Estado.turno.id || Estado.turno.existe)) {
+            navegarA('corte');
+            abrirModalCierreCiego();
+        } else {
+            mostrarNotificacion('El corte de caja y cierre de turno debe ser realizado por el Administrador.', 'alerta');
+        }
     }
 }
 window.solicitarCierreTurno = solicitarCierreTurno;
 window.solicitarRealizarCorte = solicitarCierreTurno;
 
 function mostrarModalTurnoExcedido24h() {
+    const modalAdmin = document.getElementById('modal-cierre-administrativo');
+    const modalCiego = document.getElementById('modal-cierre-ciego');
+    if ((modalAdmin && !modalAdmin.classList.contains('oculto')) ||
+        (modalCiego && !modalCiego.classList.contains('oculto'))) {
+        return;
+    }
     const fechaApertura = (Estado.turno && Estado.turno.fechaApertura) || '--';
     const info = obtenerTiempoTranscurridoTurno(fechaApertura);
     const lblFecha = document.getElementById('lbl-alerta-24h-fecha');
@@ -512,7 +524,10 @@ async function abrirModalCierreAdministrativo() {
     if (lblApertura) lblApertura.textContent = `$${apertura.toFixed(2)}`;
 
     try {
-        const fecha = Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
+        const fechaTurno = (Estado.turno && Estado.turno.fechaApertura)
+            ? Estado.turno.fechaApertura.split(' ')[0]
+            : null;
+        const fecha = Estado.fechaCorteSeleccionada || fechaTurno || obtenerFechaLocalHoy();
         const corte = await Puente.invocar('obtenerCorteConsolidadoDia', fecha);
         const vEf = (corte && corte.ventasEfectivo) || 0;
         const totGastos = (corte && corte.totalGastos) || 0;
@@ -621,7 +636,7 @@ async function confirmarCierreAdministrativo() {
     } finally {
         if (btnConfirmar) {
             btnConfirmar.disabled = false;
-            btnConfirmar.innerHTML = '<span>🧾</span> Guardar Corte de Caja';
+            btnConfirmar.innerHTML = '<span class="btn-corte-icono">🧾</span> <span>Guardar Corte de Caja</span>';
         }
     }
 }
@@ -1172,7 +1187,6 @@ async function actualizarInfoTurnoCorte() {
                     btnBannerCierre.innerHTML = '<span>⚠️</span> Realizar Corte Obligatorio';
                     btnBannerCierre.title = 'Realizar corte de caja para concluir este turno';
                 }
-                mostrarModalTurnoExcedido24h();
             } else {
                 bannerCorte.className = 'corte-banner-turno-activo turno-activo-normal';
                 if (iconoReloj) iconoReloj.textContent = '⏱️';

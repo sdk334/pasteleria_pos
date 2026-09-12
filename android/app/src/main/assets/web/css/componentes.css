@@ -1242,6 +1242,17 @@
     font-weight: 700;
     border-radius: 12px;
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 16px;
+    box-sizing: border-box;
+    line-height: normal;
+}
+
+.btn-cancelar:active {
+    background-color: var(--bg-principal);
 }
 
 .btn-modal-confirmar {
@@ -1250,14 +1261,22 @@
     background-color: var(--color-verde);
     border: none;
     color: white;
-    font-size: 17px;
+    font-size: 16px;
     font-weight: 800;
     border-radius: 12px;
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 18px;
+    box-sizing: border-box;
+    line-height: normal;
 }
 
 .btn-modal-confirmar:active {
     background-color: var(--color-verde-hover);
+    transform: scale(0.98);
 }
 
 .btn-accion-verde {

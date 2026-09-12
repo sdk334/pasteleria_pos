@@ -218,19 +218,55 @@ async function iniciarSesionUsuario() {
     }
 }
 
-function calcularHorasTurno(fechaAperturaStr) {
-    if (!fechaAperturaStr) return 0;
+function obtenerTiempoTranscurridoTurno(fechaAperturaStr) {
+    if (!fechaAperturaStr) return { horas: 0, minutos: 0, totalHoras: 0, texto: '--', excede24h: false };
     const str = fechaAperturaStr.includes('T') ? fechaAperturaStr : fechaAperturaStr.replace(' ', 'T');
     const aperturaMs = Date.parse(str);
-    if (isNaN(aperturaMs)) return 0;
-    return (Date.now() - aperturaMs) / (1000 * 60 * 60);
+    if (isNaN(aperturaMs)) return { horas: 0, minutos: 0, totalHoras: 0, texto: '--', excede24h: false };
+
+    const diffMs = Math.max(0, Date.now() - aperturaMs);
+    const totalMinutos = Math.floor(diffMs / (1000 * 60));
+    const horas = Math.floor(totalMinutos / 60);
+    const mins = totalMinutos % 60;
+    const totalHoras = diffMs / (1000 * 60 * 60);
+    const excede24h = totalHoras >= 24.0;
+
+    let texto = '';
+    if (horas >= 24) {
+        const dias = Math.floor(horas / 24);
+        const remHoras = horas % 24;
+        texto = `${dias}d ${remHoras}h ${mins}m`;
+    } else if (horas > 0) {
+        texto = `${horas}h ${mins}m`;
+    } else {
+        texto = `${mins} min`;
+    }
+
+    return { horas, minutos: mins, totalHoras, texto, excede24h };
+}
+
+function formatearDuracionLegible(horas, mins) {
+    if (horas >= 24) {
+        const dias = Math.floor(horas / 24);
+        const remHoras = horas % 24;
+        return `${dias} día${dias > 1 ? 's' : ''} ${remHoras} hr${remHoras !== 1 ? 's' : ''} ${mins} min`;
+    } else if (horas > 0) {
+        return `${horas} hr${horas !== 1 ? 's' : ''} ${mins} min`;
+    } else {
+        return `${mins} min`;
+    }
+}
+
+function calcularHorasTurno(fechaAperturaStr) {
+    const info = obtenerTiempoTranscurridoTurno(fechaAperturaStr);
+    return info.totalHoras;
 }
 
 function turnoExcede24Horas(turno) {
     if (!turno || (!turno.id && !turno.existe)) return false;
     if (turno.masDe24Horas === true) return true;
-    const horas = calcularHorasTurno(turno.fechaApertura);
-    return horas >= 24.0;
+    const info = obtenerTiempoTranscurridoTurno(turno.fechaApertura);
+    return info.excede24h;
 }
 
 function solicitarCierreTurno() {
@@ -250,10 +286,10 @@ window.solicitarRealizarCorte = solicitarCierreTurno;
 
 function mostrarModalTurnoExcedido24h() {
     const fechaApertura = (Estado.turno && Estado.turno.fechaApertura) || '--';
-    const horas = calcularHorasTurno(fechaApertura);
+    const info = obtenerTiempoTranscurridoTurno(fechaApertura);
     const lblFecha = document.getElementById('lbl-alerta-24h-fecha');
     if (lblFecha) {
-        lblFecha.textContent = `${fechaApertura} (${horas.toFixed(1)} horas transcurridas)`;
+        lblFecha.textContent = `${fechaApertura} (Lleva: ${formatearDuracionLegible(info.horas, info.minutos)} abierto)`;
     }
     document.getElementById('modal-alerta-turno-24h')?.classList.remove('oculto');
 }
@@ -267,7 +303,8 @@ function actualizarInsigniaTurno(turno) {
 
     if (turno && (turno.id || turno.existe)) {
         const esExcedido = turnoExcede24Horas(turno);
-        const horas = calcularHorasTurno(turno.fechaApertura);
+        const info = obtenerTiempoTranscurridoTurno(turno.fechaApertura);
+        const duracionTexto = formatearDuracionLegible(info.horas, info.minutos);
 
         if (esExcedido) {
             insignia.className = 'insignia-turno turno-alerta-24h';
@@ -276,9 +313,10 @@ function actualizarInsigniaTurno(turno) {
             if (banner24h) {
                 banner24h.classList.remove('oculto');
                 if (txtDetalle) {
-                    txtDetalle.textContent = `Turno abierto el ${turno.fechaApertura || '--'} (${horas.toFixed(1)} hrs activas). Es obligatorio realizar el corte y cierre de caja para poder recibir y cobrar órdenes.`;
+                    txtDetalle.textContent = `Turno abierto el ${turno.fechaApertura || '--'} (Lleva: ${duracionTexto} activo). Es obligatorio realizar el corte y cierre de caja para poder recibir y cobrar órdenes.`;
                 }
             }
+            mostrarModalTurnoExcedido24h();
         } else {
             insignia.className = 'insignia-turno turno-abierto';
             const texto = 'TURNO DE CAJA ACTIVO';
@@ -1100,15 +1138,58 @@ function navegarA(vistaId) {
 }
 
 async function actualizarInfoTurnoCorte() {
+    const bannerCorte = document.getElementById('corte-banner-turno-activo');
+    const iconoReloj = document.getElementById('icono-corte-turno-reloj');
+    const lblTitulo = document.getElementById('lbl-corte-turno-titulo');
+    const badgeDuracion = document.getElementById('badge-corte-turno-duracion');
+    const lblSubtexto = document.getElementById('lbl-corte-turno-subtexto');
+    const btnBannerCierre = document.getElementById('btn-corte-banner-cierre');
+
     const lblCajeroEstado = document.getElementById('lbl-cajero-turno-estado');
     const lblCajeroTipo = document.getElementById('lbl-cajero-turno-tipo');
     const lblCajeroNombre = document.getElementById('lbl-cajero-turno-nombre');
     const lblCajeroHora = document.getElementById('lbl-cajero-turno-hora');
 
-    if (Estado.turno && Estado.turno.existe) {
-        const esExcedido = turnoExcede24Horas(Estado.turno);
-        const horas = calcularHorasTurno(Estado.turno.fechaApertura);
-        const nombreResp = Estado.turno.cajeroNombre || (Estado.usuario ? Estado.usuario.nombre : '--');
+    if (Estado.turno && (Estado.turno.id || Estado.turno.existe)) {
+        const infoTiempo = obtenerTiempoTranscurridoTurno(Estado.turno.fechaApertura);
+        const esExcedido = infoTiempo.excede24h || turnoExcede24Horas(Estado.turno);
+        const nombreResp = Estado.turno.cajeroNombre || (Estado.usuario ? Estado.usuario.nombre : 'Cajero');
+        const duracionTexto = formatearDuracionLegible(infoTiempo.horas, infoTiempo.minutos);
+
+        if (bannerCorte) {
+            if (esExcedido) {
+                bannerCorte.className = 'corte-banner-turno-activo alerta-24h';
+                if (iconoReloj) iconoReloj.textContent = '⚠️';
+                if (lblTitulo) lblTitulo.textContent = `¡ALERTA! Turno Activo #${Estado.turno.id || ''} Excede 24 Horas`;
+                if (badgeDuracion) {
+                    badgeDuracion.className = 'badge-duracion-turno badge-alerta-24h';
+                    badgeDuracion.textContent = `⚠️ Abierto hace ${duracionTexto}`;
+                }
+                if (lblSubtexto) {
+                    lblSubtexto.textContent = `Apertura: ${Estado.turno.fechaApertura || '--'} (${nombreResp}). Este turno superó las 24 horas continuas. Es necesario realizar el corte para cerrar la jornada.`;
+                }
+                if (btnBannerCierre) {
+                    btnBannerCierre.innerHTML = '<span>⚠️</span> Realizar Corte Obligatorio';
+                    btnBannerCierre.title = 'Realizar corte de caja para concluir este turno';
+                }
+                mostrarModalTurnoExcedido24h();
+            } else {
+                bannerCorte.className = 'corte-banner-turno-activo turno-activo-normal';
+                if (iconoReloj) iconoReloj.textContent = '⏱️';
+                if (lblTitulo) lblTitulo.textContent = `Turno de Caja Activo #${Estado.turno.id || ''}`;
+                if (badgeDuracion) {
+                    badgeDuracion.className = 'badge-duracion-turno';
+                    badgeDuracion.textContent = `⏱️ Lleva: ${duracionTexto} abierto`;
+                }
+                if (lblSubtexto) {
+                    lblSubtexto.textContent = `Responsable: ${nombreResp} • Apertura: ${Estado.turno.fechaApertura || '--'} • Fondo Inicial: $${(Estado.turno.montoApertura || 0).toFixed(2)}`;
+                }
+                if (btnBannerCierre) {
+                    btnBannerCierre.innerHTML = '<span>🧾</span> Realizar Corte';
+                    btnBannerCierre.title = 'Realizar corte de caja de este turno';
+                }
+            }
+        }
 
         if (lblCajeroEstado) {
             if (esExcedido) {
@@ -1121,8 +1202,25 @@ async function actualizarInfoTurnoCorte() {
         }
         if (lblCajeroTipo) lblCajeroTipo.textContent = 'Caja Compartida';
         if (lblCajeroNombre) lblCajeroNombre.textContent = nombreResp;
-        if (lblCajeroHora) lblCajeroHora.textContent = `${Estado.turno.fechaApertura || '--'} (${horas.toFixed(1)} hrs)`;
+        if (lblCajeroHora) lblCajeroHora.textContent = `${Estado.turno.fechaApertura || '--'} (Lleva: ${duracionTexto})`;
     } else {
+        if (bannerCorte) {
+            bannerCorte.className = 'corte-banner-turno-activo';
+            if (iconoReloj) iconoReloj.textContent = 'ℹ️';
+            if (lblTitulo) lblTitulo.textContent = 'No hay turno activo actualmente';
+            if (badgeDuracion) {
+                badgeDuracion.className = 'badge-duracion-turno';
+                badgeDuracion.textContent = 'Caja cerrada';
+            }
+            if (lblSubtexto) {
+                lblSubtexto.textContent = 'No hay turno abierto en este momento. Puede abrir un nuevo turno o consultar cortes anteriores en el calendario.';
+            }
+            if (btnBannerCierre) {
+                btnBannerCierre.innerHTML = '<span>🔓</span> Abrir Turno';
+                btnBannerCierre.title = 'Abrir un nuevo turno de caja';
+            }
+        }
+
         if (lblCajeroEstado) {
             lblCajeroEstado.textContent = 'SIN TURNO ACTIVO';
             lblCajeroEstado.className = 'valor-det-cajero valor-rojo';
@@ -1268,14 +1366,12 @@ function navegarDiaCorte(deltaDias) {
     const nueva = sumarDiasAFecha(actual, deltaDias);
     if (nueva > hoy) return; // No permitir días futuros
     Estado.fechaCorteSeleccionada = nueva;
-    Estado.mostrarHistoricoTurnos = false;
     actualizarBarraNavegacionFecha();
     cargarDetalleCorte(Estado.fechaCorteSeleccionada);
 }
 
 function irAHoyCorte() {
     Estado.fechaCorteSeleccionada = obtenerFechaLocalHoy();
-    Estado.mostrarHistoricoTurnos = false;
     actualizarBarraNavegacionFecha();
     cargarDetalleCorte(Estado.fechaCorteSeleccionada);
 }
@@ -1289,7 +1385,6 @@ function alSeleccionarFechaCorteManual(nuevaFecha) {
         return;
     }
     Estado.fechaCorteSeleccionada = nuevaFecha;
-    Estado.mostrarHistoricoTurnos = false;
     actualizarBarraNavegacionFecha();
     cargarDetalleCorte(Estado.fechaCorteSeleccionada);
 }
@@ -1450,36 +1545,16 @@ async function cargarTablaTurnosCorte(fechaParam) {
     const tbody = document.querySelector('#tabla-turnos-corte tbody');
     if (!tbody) return;
 
-    const verHistorico = !!Estado.mostrarHistoricoTurnos;
-    const lblInfo = document.getElementById('lbl-subfiltro-turnos-info');
-    const btnToggle = document.getElementById('btn-toggle-historico-turnos');
-
-    if (lblInfo) {
-        lblInfo.textContent = verHistorico 
-            ? '📋 Mostrando histórico general de jornadas (últimas 40)' 
-            : `📅 Mostrando jornadas del día: ${formatearFechaEspanolLarga(fecha)}`;
-    }
-    if (btnToggle) {
-        btnToggle.textContent = verHistorico 
-            ? '📅 Filtrar por fecha seleccionada' 
-            : '📋 Ver histórico completo';
-    }
-
     try {
-        const lista = verHistorico 
-            ? await Puente.invocar('obtenerListaTurnos') 
-            : await Puente.invocar('obtenerListaTurnosDia', fecha);
+        const lista = await Puente.invocar('obtenerListaTurnosDia', fecha);
 
         const badgeTurnos = document.getElementById('badge-conteo-turnos');
-        if (!verHistorico && badgeTurnos) {
+        if (badgeTurnos) {
             badgeTurnos.textContent = (lista && lista.length) || 0;
         }
 
         if (!lista || lista.length === 0) {
-            const mensajeVacio = verHistorico 
-                ? 'No hay jornadas o turnos registrados en el sistema.' 
-                : `No hay jornadas de caja registradas en esta fecha (${formatearFechaEspanolLarga(fecha)}).`;
-            tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:25px; color:#94a3b8; font-style:italic;">${mensajeVacio}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:25px; color:#94a3b8; font-style:italic;">No hay jornadas de caja registradas en esta fecha (${formatearFechaEspanolLarga(fecha)}).</td></tr>`;
             return;
         }
 
@@ -1518,12 +1593,6 @@ async function cargarTablaTurnosCorte(fechaParam) {
     }
 }
 window.cargarTablaTurnosCorte = cargarTablaTurnosCorte;
-
-function alternarHistoricoTurnos() {
-    Estado.mostrarHistoricoTurnos = !Estado.mostrarHistoricoTurnos;
-    cargarTablaTurnosCorte(Estado.fechaCorteSeleccionada);
-}
-window.alternarHistoricoTurnos = alternarHistoricoTurnos;
 
 async function descartarTurnoVacio(turnoId) {
     if (!confirm(`¿Desea eliminar el turno de prueba #${turnoId}?\n\nEste turno no tiene ventas ni gastos registrados. Al eliminarlo se limpiará del consolidado y del registro de jornadas.`)) {

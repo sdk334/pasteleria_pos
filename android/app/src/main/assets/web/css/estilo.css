@@ -1026,3 +1026,125 @@ body, html {
     box-shadow: 0 2px 8px rgba(16, 185, 129, 0.35) !important;
 }
 
+/* Banner de Estado y Duración del Turno Activo en Vista de Corte */
+.corte-banner-turno-activo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    background: linear-gradient(135deg, rgba(30, 41, 59, 0.85), rgba(15, 23, 42, 0.95));
+    border: 1.5px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    padding: 12px 18px;
+    margin-bottom: 16px;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.25);
+    transition: all 0.3s ease;
+}
+
+.corte-banner-turno-activo.turno-activo-normal {
+    border-color: rgba(34, 197, 94, 0.45);
+    background: linear-gradient(135deg, rgba(20, 83, 45, 0.35), rgba(15, 23, 42, 0.95));
+}
+
+.corte-banner-turno-activo.alerta-24h {
+    border-color: #ef4444 !important;
+    background: linear-gradient(135deg, rgba(220, 38, 38, 0.35), rgba(15, 23, 42, 0.98)) !important;
+    box-shadow: 0 4px 22px rgba(239, 68, 68, 0.35) !important;
+    animation: pulsoAlerta24hCorte 2s infinite ease-in-out;
+}
+
+@keyframes pulsoAlerta24hCorte {
+    0%, 100% { border-color: #ef4444; box-shadow: 0 4px 20px rgba(239, 68, 68, 0.3); }
+    50% { border-color: #f87171; box-shadow: 0 4px 30px rgba(239, 68, 68, 0.6); }
+}
+
+.info-turno-activo-corte {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex: 1;
+}
+
+.icono-reloj-turno {
+    font-size: 30px;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.detalles-reloj-turno {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.fila-titulo-turno-corte {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.fila-titulo-turno-corte strong {
+    font-size: 15px;
+    color: #f8fafc;
+    letter-spacing: 0.3px;
+}
+
+.badge-duracion-turno {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 12px;
+    border-radius: 14px;
+    font-size: 12px;
+    font-weight: 700;
+    background: rgba(34, 197, 94, 0.18);
+    color: #4ade80;
+    border: 1px solid rgba(74, 222, 128, 0.4);
+}
+
+.badge-duracion-turno.badge-alerta-24h {
+    background: rgba(239, 68, 68, 0.3) !important;
+    color: #fca5a5 !important;
+    border-color: #ef4444 !important;
+    font-weight: 800 !important;
+}
+
+.subtexto-turno-corte {
+    font-size: 12px;
+    color: #94a3b8;
+}
+
+.corte-banner-turno-activo.alerta-24h .subtexto-turno-corte {
+    color: #fecaca;
+    font-weight: 600;
+}
+
+.btn-corte-turno-cerrar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+    color: #0f172a;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 18px;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 3px 10px rgba(245, 158, 11, 0.35);
+    transition: all 0.2s ease;
+    white-space: nowrap;
+}
+
+.btn-corte-turno-cerrar:active {
+    transform: scale(0.97);
+}
+
+.corte-banner-turno-activo.alerta-24h .btn-corte-turno-cerrar {
+    background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%) !important;
+    color: #ffffff !important;
+    box-shadow: 0 4px 15px rgba(239, 68, 68, 0.5) !important;
+}
+
+

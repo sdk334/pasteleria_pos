@@ -1268,12 +1268,14 @@ function navegarDiaCorte(deltaDias) {
     const nueva = sumarDiasAFecha(actual, deltaDias);
     if (nueva > hoy) return; // No permitir días futuros
     Estado.fechaCorteSeleccionada = nueva;
+    Estado.mostrarHistoricoTurnos = false;
     actualizarBarraNavegacionFecha();
     cargarDetalleCorte(Estado.fechaCorteSeleccionada);
 }
 
 function irAHoyCorte() {
     Estado.fechaCorteSeleccionada = obtenerFechaLocalHoy();
+    Estado.mostrarHistoricoTurnos = false;
     actualizarBarraNavegacionFecha();
     cargarDetalleCorte(Estado.fechaCorteSeleccionada);
 }
@@ -1287,6 +1289,7 @@ function alSeleccionarFechaCorteManual(nuevaFecha) {
         return;
     }
     Estado.fechaCorteSeleccionada = nuevaFecha;
+    Estado.mostrarHistoricoTurnos = false;
     actualizarBarraNavegacionFecha();
     cargarDetalleCorte(Estado.fechaCorteSeleccionada);
 }
@@ -1355,7 +1358,7 @@ function cambiarTabCorte(tab) {
     } else if (tab === 'turnos') {
         btnTurnos?.classList.add('activa');
         panelTurnos?.classList.remove('oculto');
-        cargarTablaTurnosCorte();
+        cargarTablaTurnosCorte(fecha);
     }
 }
 window.cambiarTabCorte = cambiarTabCorte;
@@ -1422,12 +1425,16 @@ async function cargarDetalleCorte(fechaParam) {
             if (badgeVentas && corte.cantidadVentas !== undefined) {
                 badgeVentas.textContent = corte.cantidadVentas;
             }
+            const badgeTurnos = document.getElementById('badge-conteo-turnos');
+            if (badgeTurnos && corte.totalTurnos !== undefined) {
+                badgeTurnos.textContent = corte.totalTurnos;
+            }
 
             // Sincronizar SIEMPRE ventas, gastos y turnos para que todas las pestañas y sus contadores estén al día
             await Promise.all([
                 cargarVentasDiaConsolidado(fecha),
                 cargarGastosDiaConsolidado(fecha),
-                cargarTablaTurnosCorte()
+                cargarTablaTurnosCorte(fecha)
             ]);
         } else {
             mostrarNotificacion((corte && corte.mensaje) || 'No se pudo cargar la información del corte', 'error');
@@ -1438,17 +1445,41 @@ async function cargarDetalleCorte(fechaParam) {
     }
 }
 
-async function cargarTablaTurnosCorte() {
+async function cargarTablaTurnosCorte(fechaParam) {
+    const fecha = fechaParam || Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
     const tbody = document.querySelector('#tabla-turnos-corte tbody');
     if (!tbody) return;
 
+    const verHistorico = !!Estado.mostrarHistoricoTurnos;
+    const lblInfo = document.getElementById('lbl-subfiltro-turnos-info');
+    const btnToggle = document.getElementById('btn-toggle-historico-turnos');
+
+    if (lblInfo) {
+        lblInfo.textContent = verHistorico 
+            ? '📋 Mostrando histórico general de jornadas (últimas 40)' 
+            : `📅 Mostrando jornadas del día: ${formatearFechaEspanolLarga(fecha)}`;
+    }
+    if (btnToggle) {
+        btnToggle.textContent = verHistorico 
+            ? '📅 Filtrar por fecha seleccionada' 
+            : '📋 Ver histórico completo';
+    }
+
     try {
-        const lista = await Puente.invocar('obtenerListaTurnos');
+        const lista = verHistorico 
+            ? await Puente.invocar('obtenerListaTurnos') 
+            : await Puente.invocar('obtenerListaTurnosDia', fecha);
+
         const badgeTurnos = document.getElementById('badge-conteo-turnos');
-        if (badgeTurnos) badgeTurnos.textContent = (lista && lista.length) || 0;
+        if (!verHistorico && badgeTurnos) {
+            badgeTurnos.textContent = (lista && lista.length) || 0;
+        }
 
         if (!lista || lista.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:16px; color:#94a3b8;">No hay turnos registrados.</td></tr>';
+            const mensajeVacio = verHistorico 
+                ? 'No hay jornadas o turnos registrados en el sistema.' 
+                : `No hay jornadas de caja registradas en esta fecha (${formatearFechaEspanolLarga(fecha)}).`;
+            tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:25px; color:#94a3b8; font-style:italic;">${mensajeVacio}</td></tr>`;
             return;
         }
 
@@ -1488,6 +1519,12 @@ async function cargarTablaTurnosCorte() {
 }
 window.cargarTablaTurnosCorte = cargarTablaTurnosCorte;
 
+function alternarHistoricoTurnos() {
+    Estado.mostrarHistoricoTurnos = !Estado.mostrarHistoricoTurnos;
+    cargarTablaTurnosCorte(Estado.fechaCorteSeleccionada);
+}
+window.alternarHistoricoTurnos = alternarHistoricoTurnos;
+
 async function descartarTurnoVacio(turnoId) {
     if (!confirm(`¿Desea eliminar el turno de prueba #${turnoId}?\n\nEste turno no tiene ventas ni gastos registrados. Al eliminarlo se limpiará del consolidado y del registro de jornadas.`)) {
         return;
@@ -1496,8 +1533,8 @@ async function descartarTurnoVacio(turnoId) {
         const res = await Puente.invocar('eliminarTurnoVacio', turnoId);
         if (res && res.exito) {
             mostrarNotificacion(res.mensaje || 'Turno eliminado correctamente.', 'exito');
-            await cargarDetalleCorte();
-            await cargarTablaTurnosCorte();
+            await cargarDetalleCorte(Estado.fechaCorteSeleccionada);
+            await cargarTablaTurnosCorte(Estado.fechaCorteSeleccionada);
         } else {
             mostrarNotificacion((res && res.mensaje) || 'No se pudo eliminar el turno.', 'error');
         }

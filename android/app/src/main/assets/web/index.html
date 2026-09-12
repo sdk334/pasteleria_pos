@@ -428,6 +428,12 @@
 
                             <!-- Contenedor 3: Tabla de Jornadas y Turnos (Auditoría Admin) -->
                             <div id="contenedor-tabla-turnos-corte" class="panel-tab-corte oculto">
+                                <div class="barra-subfiltro-turnos" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; padding:8px 14px; background:rgba(30,41,59,0.6); border-radius:8px; border:1px solid rgba(255,255,255,0.08); font-size:12px;">
+                                    <span id="lbl-subfiltro-turnos-info" style="color:#94a3b8; font-weight:500;">📅 Mostrando jornadas correspondientes a la fecha seleccionada</span>
+                                    <button type="button" id="btn-toggle-historico-turnos" class="btn-subfiltro-turnos" onclick="alternarHistoricoTurnos()" style="background:rgba(255,255,255,0.05); border:1px solid #475569; color:#cbd5e1; border-radius:6px; padding:4px 12px; font-size:11px; cursor:pointer; transition:all 0.2s;">
+                                        📋 Ver histórico completo
+                                    </button>
+                                </div>
                                 <div class="tabla-scroll">
                                     <table class="tabla-moderna" id="tabla-turnos-corte">
                                         <thead>

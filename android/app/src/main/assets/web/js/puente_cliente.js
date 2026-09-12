@@ -40,6 +40,7 @@ const Puente = {
         }
         if (metodo === 'obtenerProductos') return [];
         if (metodo === 'obtenerTurnoActivo') return { existe: false };
+        if (metodo === 'obtenerListaTurnos' || metodo === 'obtenerListaTurnosDia') return [];
         if (metodo === 'obtenerConfiguracion') return { negocio_nombre: 'Rosticería Mock' };
         if (metodo === 'obtenerHardwareId') return 'RPOS-MOCK-1234-ABCD-5678';
         if (metodo === 'obtenerEstadoLicencia') {

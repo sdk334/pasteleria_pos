@@ -10,6 +10,7 @@ const Estado = {
     configuracion: {},
     pinBuffer: '',
     fechaCorteSeleccionada: null,
+    mostrarHistoricoTurnos: false,
     vistaActual: 'ventas',
 
     agregarAlCarrito(producto) {

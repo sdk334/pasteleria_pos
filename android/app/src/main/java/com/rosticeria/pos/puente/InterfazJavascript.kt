@@ -1103,20 +1103,47 @@ class InterfazJavascript(
 
     @JavascriptInterface
     fun obtenerListaTurnos(): String {
+        return obtenerListaTurnosDia("")
+    }
+
+    @JavascriptInterface
+    fun obtenerListaTurnos(fechaStr: String): String {
+        return obtenerListaTurnosDia(fechaStr)
+    }
+
+    @JavascriptInterface
+    fun obtenerListaTurnosDia(fechaStr: String): String {
         val arr = JSONArray()
         val db = dbHelper.readableDatabase
-        val cursor = db.rawQuery(
-            """
-            SELECT t.id, u.nombre, t.fecha_apertura, t.fecha_cierre, t.estado, t.monto_apertura,
-                   (SELECT COUNT(*) FROM ventas WHERE turno_id = t.id) as cant_ventas,
-                   (SELECT COUNT(*) FROM gastos WHERE turno_id = t.id) as cant_gastos,
-                   t.efectivo_contado
-            FROM turnos t
-            JOIN usuarios u ON t.usuario_id = u.id
-            ORDER BY t.id DESC LIMIT 40
-            """.trimIndent(),
-            null
-        )
+        val fechaFiltro = if (fechaStr.isNotBlank()) fechaStr.trim() else ""
+        val cursor = if (fechaFiltro.isNotEmpty()) {
+            db.rawQuery(
+                """
+                SELECT t.id, u.nombre, t.fecha_apertura, t.fecha_cierre, t.estado, t.monto_apertura,
+                       (SELECT COUNT(*) FROM ventas WHERE turno_id = t.id) as cant_ventas,
+                       (SELECT COUNT(*) FROM gastos WHERE turno_id = t.id) as cant_gastos,
+                       t.efectivo_contado
+                FROM turnos t
+                JOIN usuarios u ON t.usuario_id = u.id
+                WHERE date(t.fecha_apertura) = ?
+                ORDER BY t.id DESC
+                """.trimIndent(),
+                arrayOf(fechaFiltro)
+            )
+        } else {
+            db.rawQuery(
+                """
+                SELECT t.id, u.nombre, t.fecha_apertura, t.fecha_cierre, t.estado, t.monto_apertura,
+                       (SELECT COUNT(*) FROM ventas WHERE turno_id = t.id) as cant_ventas,
+                       (SELECT COUNT(*) FROM gastos WHERE turno_id = t.id) as cant_gastos,
+                       t.efectivo_contado
+                FROM turnos t
+                JOIN usuarios u ON t.usuario_id = u.id
+                ORDER BY t.id DESC LIMIT 40
+                """.trimIndent(),
+                null
+            )
+        }
         while (cursor.moveToNext()) {
             val cantVentas = cursor.getInt(6)
             val cantGastos = cursor.getInt(7)

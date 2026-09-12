@@ -647,24 +647,84 @@ window.confirmarCierreAdministrativo = confirmarCierreAdministrativo;
 // ----------------------------------------------------
 async function cargarCatalogo() {
     try {
+        await cargarCategorias();
         const lista = await Puente.invocar('obtenerProductos');
-        Estado.catalogo = lista;
+        Estado.catalogo = Array.isArray(lista) ? lista : [];
         renderizarCatalogo();
     } catch (e) {
         console.error('Error cargando catálogo:', e);
     }
 }
 
-function inicializarSelectorCategorias() {
-    const botones = document.querySelectorAll('.cat-pill');
-    botones.forEach(btn => {
-        btn.addEventListener('click', () => {
-            botones.forEach(b => b.classList.remove('activa'));
-            btn.classList.add('activa');
-            Estado.categoriaActiva = btn.getAttribute('data-cat');
-            renderizarCatalogo();
-        });
+async function cargarCategorias() {
+    try {
+        const cats = await Puente.invocar('obtenerCategorias');
+        Estado.categorias = Array.isArray(cats) ? cats : [];
+        renderizarBarraCategorias();
+        actualizarSelectCategoriasModal();
+    } catch (e) {
+        console.error('Error cargando categorías:', e);
+    }
+}
+
+function renderizarBarraCategorias() {
+    const barra = document.getElementById('barra-categorias');
+    if (!barra) return;
+
+    barra.innerHTML = '';
+
+    const btnTodos = document.createElement('button');
+    btnTodos.className = `cat-pill ${Estado.categoriaActiva === 'TODOS' ? 'activa' : ''}`;
+    btnTodos.setAttribute('data-cat', 'TODOS');
+    btnTodos.textContent = 'Todos';
+    btnTodos.onclick = () => seleccionarCategoria('TODOS');
+    barra.appendChild(btnTodos);
+
+    (Estado.categorias || []).forEach(cat => {
+        const btn = document.createElement('button');
+        const activa = Estado.categoriaActiva.toLowerCase() === cat.nombre.toLowerCase();
+        btn.className = `cat-pill ${activa ? 'activa' : ''}`;
+        btn.setAttribute('data-cat', cat.nombre);
+        btn.innerHTML = `<span>${cat.icono || '🏷️'}</span> ${cat.nombre}`;
+        btn.onclick = () => seleccionarCategoria(cat.nombre);
+        barra.appendChild(btn);
     });
+}
+
+function seleccionarCategoria(nombreCat) {
+    Estado.categoriaActiva = nombreCat;
+    const barra = document.getElementById('barra-categorias');
+    if (barra) {
+        barra.querySelectorAll('.cat-pill').forEach(b => {
+            const dataCat = b.getAttribute('data-cat');
+            if (dataCat && dataCat.toLowerCase() === nombreCat.toLowerCase()) {
+                b.classList.add('activa');
+            } else {
+                b.classList.remove('activa');
+            }
+        });
+    }
+    renderizarCatalogo();
+}
+
+function actualizarSelectCategoriasModal() {
+    const sel = document.getElementById('prod-categoria');
+    if (!sel) return;
+    const valPrevio = sel.value;
+    sel.innerHTML = '';
+    (Estado.categorias || []).forEach(cat => {
+        const opt = document.createElement('option');
+        opt.value = cat.nombre;
+        opt.textContent = `${cat.icono || '🏷️'} ${cat.nombre}`;
+        sel.appendChild(opt);
+    });
+    if (valPrevio && Array.from(sel.options).some(o => o.value.toLowerCase() === valPrevio.toLowerCase())) {
+        sel.value = valPrevio;
+    }
+}
+
+function inicializarSelectorCategorias() {
+    renderizarBarraCategorias();
 }
 
 function renderizarCatalogo() {
@@ -1816,20 +1876,26 @@ async function toggleDisponibilidad(id, disponible) {
 }
 
 function abrirModalProducto() {
+    actualizarSelectCategoriasModal();
     document.getElementById('titulo-modal-producto').textContent = 'Nuevo Producto';
     document.getElementById('prod-id').value = '';
     document.getElementById('prod-nombre').value = '';
-    document.getElementById('prod-categoria').value = 'Pollos';
+    const sel = document.getElementById('prod-categoria');
+    if (sel && sel.options.length > 0) {
+        sel.selectedIndex = 0;
+    }
     document.getElementById('prod-precio').value = '';
     document.getElementById('prod-disponible').checked = true;
     document.getElementById('modal-producto').classList.remove('oculto');
 }
 
 function editarProductoModal(p) {
+    actualizarSelectCategoriasModal();
     document.getElementById('titulo-modal-producto').textContent = 'Editar Producto';
     document.getElementById('prod-id').value = p.id;
     document.getElementById('prod-nombre').value = p.nombre;
-    document.getElementById('prod-categoria').value = p.categoria;
+    const sel = document.getElementById('prod-categoria');
+    if (sel) sel.value = p.categoria;
     document.getElementById('prod-precio').value = p.precio;
     document.getElementById('prod-disponible').checked = p.disponible;
     document.getElementById('modal-producto').classList.remove('oculto');
@@ -3129,4 +3195,116 @@ async function guardarNuevaLicenciaDesdeModal() {
         }
     }
 }
+
+// ====================================================
+// GESTOR DE CATEGORÍAS (CREADOR Y ADMINISTRADOR)
+// ====================================================
+async function abrirModalGestionCategorias() {
+    const inputNombre = document.getElementById('txt-nueva-cat-nombre');
+    if (inputNombre) inputNombre.value = '';
+    await cargarTablaGestionCategorias();
+    document.getElementById('modal-gestion-categorias')?.classList.remove('oculto');
+}
+window.abrirModalGestionCategorias = abrirModalGestionCategorias;
+
+async function cargarTablaGestionCategorias() {
+    const tbody = document.getElementById('tbody-gestion-categorias');
+    const lblConteo = document.getElementById('conteo-categorias-total');
+    if (!tbody) return;
+
+    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:16px;">Cargando categorías...</td></tr>';
+
+    try {
+        const cats = await Puente.invocar('obtenerCategorias');
+        Estado.categorias = Array.isArray(cats) ? cats : [];
+        if (lblConteo) lblConteo.textContent = Estado.categorias.length;
+
+        tbody.innerHTML = '';
+        if (Estado.categorias.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:16px; color:var(--texto-secundario);">No hay categorías registradas. Cree una nueva arriba.</td></tr>';
+            return;
+        }
+
+        Estado.categorias.forEach(cat => {
+            const tr = document.createElement('tr');
+            const tieneProds = (cat.totalProductos || 0) > 0;
+            tr.innerHTML = `
+                <td style="text-align:center; font-size:22px; line-height:1;">${cat.icono || '🏷️'}</td>
+                <td style="font-weight:700; color:var(--texto-principal);">${cat.nombre}</td>
+                <td style="text-align:center;">
+                    <span class="badge-conteo-cat-prods">${cat.totalProductos || 0} producto(s)</span>
+                </td>
+                <td style="text-align:center;">
+                    ${tieneProds 
+                        ? `<button type="button" class="btn-cant" style="width:auto; padding:3px 8px; font-size:11px; opacity:0.6; cursor:not-allowed;" title="Tiene productos asignados. Primero elimine o reasigne sus productos.">🔒 En uso</button>`
+                        : `<button type="button" class="btn-descartar-turno" style="width:auto; padding:3px 10px; font-size:12px;" onclick="eliminarCategoriaAdmin(${cat.id}, '${cat.nombre.replace(/'/g, "\\'")}')">🗑️ Eliminar</button>`
+                    }
+                </td>
+            `;
+            tbody.appendChild(tr);
+        });
+
+        renderizarBarraCategorias();
+        actualizarSelectCategoriasModal();
+    } catch (e) {
+        console.error('Error cargando tabla de categorías:', e);
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:#ef4444; padding:16px;">Error al cargar categorías.</td></tr>';
+    }
+}
+
+async function guardarNuevaCategoria() {
+    const inputNombre = document.getElementById('txt-nueva-cat-nombre');
+    const selectIcono = document.getElementById('txt-nueva-cat-icono');
+    const nombre = (inputNombre?.value || '').trim();
+    const icono = selectIcono?.value || '🏷️';
+
+    if (!nombre) {
+        mostrarNotificacion('Ingrese el nombre de la categoría.', 'alerta');
+        inputNombre?.focus();
+        return;
+    }
+
+    try {
+        const res = await Puente.invocar('crearCategoria', nombre, icono);
+        if (res && res.exito) {
+            mostrarNotificacion(res.mensaje || 'Categoría creada con éxito.', 'exito');
+            if (inputNombre) inputNombre.value = '';
+            await cargarTablaGestionCategorias();
+            await cargarCatalogo();
+            await cargarTablaCatalogoAdmin();
+        } else {
+            mostrarNotificacion((res && res.mensaje) || 'No se pudo crear la categoría.', 'error');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al guardar categoría: ' + (e.message || e), 'error');
+    }
+}
+window.guardarNuevaCategoria = guardarNuevaCategoria;
+
+async function eliminarCategoriaAdmin(id, nombre) {
+    const seguro = confirm(`¿Está seguro de que desea eliminar la categoría "${nombre}"?`);
+    if (!seguro) return;
+
+    try {
+        const res = await Puente.invocar('eliminarCategoria', id);
+        if (res && res.exito) {
+            mostrarNotificacion(res.mensaje || 'Categoría eliminada.', 'exito');
+            if (Estado.categoriaActiva && Estado.categoriaActiva.toLowerCase() === nombre.toLowerCase()) {
+                Estado.categoriaActiva = 'TODOS';
+            }
+            await cargarTablaGestionCategorias();
+            await cargarCatalogo();
+            await cargarTablaCatalogoAdmin();
+        } else {
+            mostrarNotificacion((res && res.mensaje) || 'No se pudo eliminar la categoría.', 'error');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al eliminar categoría: ' + (e.message || e), 'error');
+    }
+}
+window.eliminarCategoriaAdmin = eliminarCategoriaAdmin;
+
+
 

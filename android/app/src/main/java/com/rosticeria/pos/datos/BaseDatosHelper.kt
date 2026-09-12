@@ -26,6 +26,15 @@ class BaseDatosHelper(context: Context) : SQLiteOpenHelper(context, NOMBRE_BD, n
         """.trimIndent())
 
         db.execSQL("""
+            CREATE TABLE IF NOT EXISTS categorias (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nombre TEXT NOT NULL UNIQUE,
+                icono TEXT DEFAULT '🍗',
+                activo INTEGER NOT NULL DEFAULT 1
+            )
+        """.trimIndent())
+
+        db.execSQL("""
             CREATE TABLE productos (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 nombre TEXT NOT NULL,
@@ -144,11 +153,23 @@ class BaseDatosHelper(context: Context) : SQLiteOpenHelper(context, NOMBRE_BD, n
             e.printStackTrace()
         }
 
-        // Migración automática: asegurar columna activo en tabla productos
+        // Migración automática: asegurar columna activo en tabla productos y tabla categorias
         try {
             db.execSQL("ALTER TABLE productos ADD COLUMN activo INTEGER NOT NULL DEFAULT 1")
         } catch (e: Exception) {
             // Ya existe la columna
+        }
+        try {
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS categorias (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    nombre TEXT NOT NULL UNIQUE,
+                    icono TEXT DEFAULT '🍗',
+                    activo INTEGER NOT NULL DEFAULT 1
+                )
+            """.trimIndent())
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
@@ -160,35 +181,21 @@ class BaseDatosHelper(context: Context) : SQLiteOpenHelper(context, NOMBRE_BD, n
         db.execSQL("INSERT INTO usuarios (nombre, pin_hash, rol, activo) VALUES ('Administrador', '$hashAdmin', 'ADMINISTRADOR', 1)")
         db.execSQL("INSERT INTO usuarios (nombre, pin_hash, rol, activo) VALUES ('Cajero Principal', '$hashCajero', 'CAJERO', 1)")
 
-        // 2. Catálogo inicial de Rosticería (RF-01, RF-02, RF-04, RF-05)
-        val productos = listOf(
-            Triple("Pollo Entero Rosticero", "Pollos", 195.0),
-            Triple("Medio Pollo Rosticero", "Pollos", 105.0),
-            Triple("Cuarto de Pollo", "Pollos", 60.0),
-            Triple("Paquete Familiar (2 Pollos + Guarniciones)", "Combos", 440.0),
-            Triple("Combo Individual (Medio Pollo + Papas Cambray)", "Combos", 145.0),
-            Triple("Papas Cambray con Cebollitas", "Complementos", 45.0),
-            Triple("Arroz Rojo Casero (1/2 Litro)", "Complementos", 35.0),
-            Triple("Frijoles Charros (1/2 Litro)", "Complementos", 40.0),
-            Triple("Espagueti a la Crema (1/2 Litro)", "Complementos", 35.0),
-            Triple("Orden de Tortillas (1/2 Kg)", "Complementos", 16.0),
-            Triple("Salsa Especial Habanero", "Salsas", 20.0),
-            Triple("Salsa Verde Asada", "Salsas", 20.0),
-            Triple("Refresco 600 ml", "Bebidas", 25.0),
-            Triple("Refresco 2 Litros", "Bebidas", 45.0),
-            Triple("Agua Fresca Horchata 1L", "Bebidas", 35.0),
-            Triple("Agua Fresca Jamaica 1L", "Bebidas", 35.0)
+        // 2. Categorías predeterminadas (sin productos de muestra para permitir catálogo limpio)
+        val categoriasBase = listOf(
+            Pair("Pollos", "🍗"),
+            Pair("Combos", "📦"),
+            Pair("Complementos", "🍟"),
+            Pair("Salsas", "🌶️"),
+            Pair("Bebidas", "🥤")
         )
-
-        for (p in productos) {
+        for (cat in categoriasBase) {
             val cv = ContentValues().apply {
-                put("nombre", p.first)
-                put("categoria", p.second)
-                put("precio", p.third)
-                put("disponible", 1)
-                put("modificadores", "[]")
+                put("nombre", cat.first)
+                put("icono", cat.second)
+                put("activo", 1)
             }
-            db.insert("productos", null, cv)
+            db.insertWithOnConflict("categorias", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
         }
 
         // 3. Configuración predeterminada (RF-32, RF-46)

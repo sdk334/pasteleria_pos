@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.os.Environment
 import android.util.Log
@@ -2007,5 +2008,321 @@ class InterfazJavascript(
             respuesta.put("mensaje", "Error: ${e.message}")
         }
         return respuesta.toString()
+    }
+
+    /**
+     * Reinicia la base de datos eliminando todas las ventas, detalles, gastos,
+     * turnos, cortes y catálogo de productos, dejando el sistema en cero para
+     * arrancar operación limpia. Preserva la configuración del negocio y la licencia.
+     */
+    @JavascriptInterface
+    fun reiniciarBaseDatosCompleta(): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Acceso denegado: solo Administradores pueden reiniciar la base de datos.").toString()
+        }
+
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            // 1. Eliminar datos operativos y productos
+            db.execSQL("DELETE FROM detalles_venta")
+            db.execSQL("DELETE FROM ventas")
+            db.execSQL("DELETE FROM gastos")
+            db.execSQL("DELETE FROM cortes")
+            db.execSQL("DELETE FROM turnos")
+            db.execSQL("DELETE FROM productos")
+
+            // 2. Resetear autoincrementables
+            db.execSQL("DELETE FROM sqlite_sequence WHERE name IN ('detalles_venta', 'ventas', 'gastos', 'cortes', 'turnos', 'productos')")
+
+            // 3. Mantener usuarios base
+            val cursor = db.rawQuery("SELECT COUNT(*) FROM usuarios WHERE rol = 'ADMINISTRADOR'", null)
+            var adminCount = 0
+            if (cursor.moveToFirst()) adminCount = cursor.getInt(0)
+            cursor.close()
+
+            if (adminCount == 0) {
+                val hashAdmin = com.rosticeria.pos.seguridad.GestorSeguridad.generarHashPin("1234")
+                db.execSQL("INSERT INTO usuarios (nombre, pin_hash, rol, activo) VALUES ('Administrador', '$hashAdmin', 'ADMINISTRADOR', 1)")
+            }
+
+            db.setTransactionSuccessful()
+            res.put("exito", true)
+            res.put("mensaje", "Base de datos reiniciada desde cero. Se eliminaron ventas, cortes, turnos y catálogo de productos.")
+        } catch (e: Exception) {
+            res.put("exito", false)
+            res.put("mensaje", "Error al reiniciar la base de datos: ${e.message}")
+        } finally {
+            db.endTransaction()
+        }
+        return res.toString()
+    }
+
+    /**
+     * Devuelve la lista de categorías activas registradas con su conteo de productos asignados.
+     */
+    @JavascriptInterface
+    fun obtenerCategorias(): String {
+        val lista = JSONArray()
+        val dbW = dbHelper.writableDatabase
+        try {
+            // Asegurar tabla si no existe
+            dbW.execSQL("CREATE TABLE IF NOT EXISTS categorias (id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL UNIQUE, icono TEXT DEFAULT '🍗', activo INTEGER NOT NULL DEFAULT 1)")
+
+            // 1. Asegurar categorías base
+            val categoriasBase = listOf(
+                Pair("Pollos", "🍗"),
+                Pair("Combos", "📦"),
+                Pair("Complementos", "🍟"),
+                Pair("Salsas", "🌶️"),
+                Pair("Bebidas", "🥤")
+            )
+            for (cat in categoriasBase) {
+                val curC = dbW.rawQuery("SELECT id, activo FROM categorias WHERE LOWER(nombre) = LOWER(?)", arrayOf(cat.first))
+                if (curC.moveToFirst()) {
+                    val cid = curC.getLong(0)
+                    val cAct = curC.getInt(1)
+                    if (cAct == 0) {
+                        val cv = ContentValues().apply { put("activo", 1) }
+                        dbW.update("categorias", cv, "id = ?", arrayOf(cid.toString()))
+                    }
+                } else {
+                    val cv = ContentValues().apply {
+                        put("nombre", cat.first)
+                        put("icono", cat.second)
+                        put("activo", 1)
+                    }
+                    dbW.insert("categorias", null, cv)
+                }
+                curC.close()
+            }
+
+            // 2. Asegurar categorías presentes en productos activos
+            val curProdCats = dbW.rawQuery("SELECT DISTINCT categoria FROM productos WHERE (activo IS NULL OR activo = 1) AND categoria IS NOT NULL AND TRIM(categoria) != ''", null)
+            while (curProdCats.moveToNext()) {
+                val nomProdCat = curProdCats.getString(0).trim()
+                val curC = dbW.rawQuery("SELECT id, activo FROM categorias WHERE LOWER(nombre) = LOWER(?)", arrayOf(nomProdCat))
+                if (curC.moveToFirst()) {
+                    val cid = curC.getLong(0)
+                    val cAct = curC.getInt(1)
+                    if (cAct == 0) {
+                        val cv = ContentValues().apply { put("activo", 1) }
+                        dbW.update("categorias", cv, "id = ?", arrayOf(cid.toString()))
+                    }
+                } else {
+                    val cv = ContentValues().apply {
+                        put("nombre", nomProdCat)
+                        put("icono", "🏷️")
+                        put("activo", 1)
+                    }
+                    dbW.insert("categorias", null, cv)
+                }
+                curC.close()
+            }
+            curProdCats.close()
+
+            val cursor = dbW.rawQuery(
+                """
+                SELECT c.id, c.nombre, c.icono, COUNT(p.id) as total_productos
+                FROM categorias c
+                LEFT JOIN productos p ON LOWER(p.categoria) = LOWER(c.nombre) AND (p.activo IS NULL OR p.activo = 1)
+                WHERE (c.activo IS NULL OR c.activo = 1)
+                GROUP BY c.id, c.nombre, c.icono
+                ORDER BY c.id ASC
+                """.trimIndent(),
+                null
+            )
+            while (cursor.moveToNext()) {
+                val item = JSONObject().apply {
+                    put("id", cursor.getLong(0))
+                    put("nombre", cursor.getString(1))
+                    put("icono", cursor.getString(2) ?: "🏷️")
+                    put("totalProductos", cursor.getInt(3))
+                }
+                lista.put(item)
+            }
+            cursor.close()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        return lista.toString()
+    }
+
+    /**
+     * Crea una nueva categoría en el catálogo del sistema.
+     */
+    @JavascriptInterface
+    fun crearCategoria(nombre: String, icono: String): String {
+        val res = JSONObject()
+        val nomLimpio = nombre.trim()
+        if (nomLimpio.isBlank()) {
+            return res.put("exito", false).put("mensaje", "El nombre de la categoría no puede estar vacío.").toString()
+        }
+        val ico = if (icono.trim().isBlank()) "🏷️" else icono.trim()
+        val db = dbHelper.writableDatabase
+        try {
+            val cursor = db.rawQuery("SELECT id, activo FROM categorias WHERE LOWER(nombre) = LOWER(?)", arrayOf(nomLimpio))
+            if (cursor.moveToFirst()) {
+                val idExistente = cursor.getLong(0)
+                val activoExistente = cursor.getInt(1)
+                cursor.close()
+                if (activoExistente == 1) {
+                    return res.put("exito", false).put("mensaje", "Ya existe una categoría con el nombre \"$nomLimpio\".").toString()
+                } else {
+                    // Si estaba inactiva, reactivarla y actualizar su icono
+                    val cv = ContentValues().apply {
+                        put("icono", ico)
+                        put("activo", 1)
+                    }
+                    db.update("categorias", cv, "id = ?", arrayOf(idExistente.toString()))
+                    return res.put("exito", true).put("mensaje", "Categoría \"$nomLimpio\" reactivada exitosamente.").put("id", idExistente).toString()
+                }
+            }
+            cursor.close()
+
+            val cv = ContentValues().apply {
+                put("nombre", nomLimpio)
+                put("icono", ico)
+                put("activo", 1)
+            }
+            val id = db.insert("categorias", null, cv)
+            if (id > 0) {
+                res.put("exito", true).put("mensaje", "Categoría \"$nomLimpio\" creada exitosamente.").put("id", id)
+            } else {
+                res.put("exito", false).put("mensaje", "No se pudo registrar la categoría.")
+            }
+        } catch (e: Exception) {
+            res.put("exito", false).put("mensaje", "Error al crear categoría: ${e.message}")
+        }
+        return res.toString()
+    }
+
+    /**
+     * Elimina una categoría si no tiene productos asignados.
+     */
+    @JavascriptInterface
+    fun eliminarCategoria(id: Long): String {
+        val res = JSONObject()
+        if (usuarioActualRol != "ADMINISTRADOR") {
+            return res.put("exito", false).put("mensaje", "Solo administradores pueden eliminar categorías.").toString()
+        }
+        val db = dbHelper.writableDatabase
+        try {
+            val curCat = db.rawQuery("SELECT nombre FROM categorias WHERE id = ?", arrayOf(id.toString()))
+            if (!curCat.moveToFirst()) {
+                curCat.close()
+                return res.put("exito", false).put("mensaje", "Categoría no encontrada.").toString()
+            }
+            val nomCat = curCat.getString(0)
+            curCat.close()
+
+            val curProd = db.rawQuery("SELECT COUNT(*) FROM productos WHERE LOWER(categoria) = LOWER(?) AND (activo IS NULL OR activo = 1)", arrayOf(nomCat))
+            var prodsCount = 0
+            if (curProd.moveToFirst()) prodsCount = curProd.getInt(0)
+            curProd.close()
+
+            if (prodsCount > 0) {
+                return res.put("exito", false).put("mensaje", "No se puede eliminar la categoría \"$nomCat\" porque tiene $prodsCount producto(s) asignado(s). Primero elimine o cambie de categoría sus productos.").toString()
+            }
+
+            db.delete("categorias", "id = ?", arrayOf(id.toString()))
+            res.put("exito", true).put("mensaje", "Categoría \"$nomCat\" eliminada correctamente.")
+        } catch (e: Exception) {
+            res.put("exito", false).put("mensaje", "Error al eliminar categoría: ${e.message}")
+        }
+        return res.toString()
+    }
+
+    /**
+     * Actualiza el nombre e icono de una categoría existente y sincroniza sus productos.
+     */
+    @JavascriptInterface
+    fun actualizarCategoria(id: Long, nuevoNombre: String, nuevoIcono: String): String {
+        val res = JSONObject()
+        val nomLimpio = nuevoNombre.trim()
+        if (nomLimpio.isBlank()) {
+            return res.put("exito", false).put("mensaje", "El nombre de la categoría no puede estar vacío.").toString()
+        }
+        val db = dbHelper.writableDatabase
+        try {
+            val curCat = db.rawQuery("SELECT nombre FROM categorias WHERE id = ?", arrayOf(id.toString()))
+            if (!curCat.moveToFirst()) {
+                curCat.close()
+                return res.put("exito", false).put("mensaje", "Categoría no encontrada.").toString()
+            }
+            val viejoNombre = curCat.getString(0)
+            curCat.close()
+
+            val cv = ContentValues().apply {
+                put("nombre", nomLimpio)
+                put("icono", if (nuevoIcono.trim().isBlank()) "🏷️" else nuevoIcono.trim())
+            }
+            db.update("categorias", cv, "id = ?", arrayOf(id.toString()))
+
+            if (!viejoNombre.equals(nomLimpio, ignoreCase = true)) {
+                val cvProd = ContentValues().apply {
+                    put("categoria", nomLimpio)
+                }
+                db.update("productos", cvProd, "LOWER(categoria) = LOWER(?)", arrayOf(viejoNombre))
+            }
+
+            res.put("exito", true).put("mensaje", "Categoría actualizada correctamente.")
+        } catch (e: Exception) {
+            res.put("exito", false).put("mensaje", "Error al actualizar categoría: ${e.message}")
+        }
+        return res.toString()
+    }
+
+    /**
+     * Restaura los productos de muestra en el catálogo (usado para regresar al estado previo si se solicita).
+     */
+    @JavascriptInterface
+    fun restaurarProductosBase(): String {
+        val res = JSONObject()
+        val db = dbHelper.writableDatabase
+        try {
+            val check = db.rawQuery("SELECT COUNT(*) FROM productos WHERE (activo IS NULL OR activo = 1)", null)
+            var count = 0
+            if (check.moveToFirst()) count = check.getInt(0)
+            check.close()
+            if (count == 0) {
+                val productos = listOf(
+                    Triple("Pollo Entero Rosticero", "Pollos", 195.0),
+                    Triple("Medio Pollo Rosticero", "Pollos", 105.0),
+                    Triple("Cuarto de Pollo", "Pollos", 60.0),
+                    Triple("Paquete Familiar (2 Pollos + Guarniciones)", "Combos", 440.0),
+                    Triple("Combo Individual (Medio Pollo + Papas Cambray)", "Combos", 145.0),
+                    Triple("Papas Cambray con Cebollitas", "Complementos", 45.0),
+                    Triple("Arroz Rojo Casero (1/2 Litro)", "Complementos", 35.0),
+                    Triple("Frijoles Charros (1/2 Litro)", "Complementos", 40.0),
+                    Triple("Espagueti a la Crema (1/2 Litro)", "Complementos", 35.0),
+                    Triple("Orden de Tortillas (1/2 Kg)", "Complementos", 16.0),
+                    Triple("Salsa Especial Habanero", "Salsas", 20.0),
+                    Triple("Salsa Verde Asada", "Salsas", 20.0),
+                    Triple("Refresco 600 ml", "Bebidas", 25.0),
+                    Triple("Refresco 2 Litros", "Bebidas", 45.0),
+                    Triple("Agua Fresca Horchata 1L", "Bebidas", 35.0),
+                    Triple("Agua Fresca Jamaica 1L", "Bebidas", 35.0)
+                )
+                for (p in productos) {
+                    val cv = ContentValues().apply {
+                        put("nombre", p.first)
+                        put("categoria", p.second)
+                        put("precio", p.third)
+                        put("disponible", 1)
+                        put("modificadores", "[]")
+                        put("activo", 1)
+                    }
+                    db.insert("productos", null, cv)
+                }
+                res.put("exito", true).put("mensaje", "Productos base restaurados exitosamente.")
+            } else {
+                res.put("exito", true).put("mensaje", "El catálogo ya cuenta con productos activos.")
+            }
+        } catch (e: Exception) {
+            res.put("exito", false).put("mensaje", "Error al restaurar productos: ${e.message}")
+        }
+        return res.toString()
     }
 }

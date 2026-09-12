@@ -535,8 +535,16 @@
             <section id="vista-catalogo" class="seccion-vista oculto">
                 <div class="panel-admin">
                     <div class="panel-cabecera">
-                        <h2>Catálogo de Productos</h2>
-                        <button class="btn-accion-verde" onclick="abrirModalProducto()">+ Nuevo Producto</button>
+                        <div>
+                            <h2>Catálogo de Productos</h2>
+                            <p class="subtexto-cabecera-admin" style="font-size: 13px; color: var(--texto-secundario); margin-top: 4px;">Gestione los platillos, precios y categorías del menú</p>
+                        </div>
+                        <div class="acciones-cabecera-catalogo" style="display: flex; gap: 10px; align-items: center;">
+                            <button type="button" class="btn-accion-dorado" onclick="abrirModalGestionCategorias()" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; border-radius: 10px; font-weight: 800; font-size: 14px; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: #0f172a; border: none; cursor: pointer; box-shadow: 0 3px 10px rgba(245, 158, 11, 0.35);">
+                                <span>📁</span> Administrar Categorías
+                            </button>
+                            <button type="button" class="btn-accion-verde" onclick="abrirModalProducto()">+ Nuevo Producto</button>
+                        </div>
                     </div>
                     <div class="tabla-scroll">
                         <table class="tabla-moderna" id="tabla-catalogo">
@@ -1061,15 +1069,13 @@
                 <input type="text" id="prod-nombre" class="input-moderno">
             </div>
             <div class="campo-form">
-                <label>Categoría:</label>
-                <select id="prod-categoria" class="select-moderno">
-                    <option value="Pollos">Pollos</option>
-                    <option value="Combos">Combos</option>
-                    <option value="Complementos">Complementos</option>
-                    <option value="Salsas">Salsas</option>
-                    <option value="Bebidas">Bebidas</option>
-                    <option value="Extras">Extras</option>
-                </select>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                    <label style="margin-bottom: 0;">Categoría:</label>
+                    <button type="button" onclick="abrirModalGestionCategorias()" style="background: none; border: none; color: var(--color-dorado); font-size: 12px; font-weight: 700; cursor: pointer; text-decoration: underline;">
+                        + Crear / Administrar Categorías
+                    </button>
+                </div>
+                <select id="prod-categoria" class="select-moderno"></select>
             </div>
             <div class="campo-form">
                 <label>Precio ($):</label>
@@ -1268,6 +1274,78 @@
                 <button type="button" class="btn-eliminar-item"
                     style="height:44px; padding:0 20px; font-weight:700; border-radius:8px; width:auto;"
                     onclick="confirmarAnulacionVentaAdmin()">Confirmar Anulación</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal de Gestión y Creación de Categorías -->
+    <div id="modal-gestion-categorias" class="modal-fondo oculto">
+        <div class="modal-tarjeta modal-categorias-tamano">
+            <div class="modal-cabecera-cat">
+                <div class="modal-titulo-bloque-cat">
+                    <span class="modal-icono-categoria">📁</span>
+                    <div>
+                        <h2>Gestor de Categorías</h2>
+                        <span class="modal-subtitulo-categoria">Cree y organice las secciones del menú para agrupar sus productos</span>
+                    </div>
+                </div>
+                <button type="button" class="btn-cerrar-x" onclick="cerrarModales()">✕</button>
+            </div>
+
+            <!-- Formulario de Creación de Categoría -->
+            <div class="card-crear-categoria">
+                <h3 class="subtitulo-card-cat"><span>＋</span> Nueva Categoría</h3>
+                <div class="form-fila-crear-cat">
+                    <div class="campo-icono-cat">
+                        <label>Icono</label>
+                        <select id="txt-nueva-cat-icono" class="select-icono-cat">
+                            <option value="🍗">🍗 Pollo</option>
+                            <option value="📦">📦 Combo</option>
+                            <option value="🍟">🍟 Complemento</option>
+                            <option value="🌶️">🌶️ Salsa</option>
+                            <option value="🥤">🥤 Bebida</option>
+                            <option value="🥗">🥗 Ensalada</option>
+                            <option value="🌮">🌮 Antojito</option>
+                            <option value="🍨">🍨 Postre</option>
+                            <option value="🥖">🥖 Pan / Tortilla</option>
+                            <option value="🏷️">🏷️ General</option>
+                        </select>
+                    </div>
+                    <div class="campo-nombre-cat">
+                        <label>Nombre de la Categoría</label>
+                        <input type="text" id="txt-nueva-cat-nombre" class="input-moderno" placeholder="Ej. Postres, Especiales, Desayunos..." maxlength="30">
+                    </div>
+                    <button type="button" class="btn-agregar-categoria" onclick="guardarNuevaCategoria()">
+                        <span>＋</span> Agregar
+                    </button>
+                </div>
+            </div>
+
+            <!-- Listado de Categorías Registradas -->
+            <div class="bloque-lista-categorias">
+                <div class="cabecera-lista-cat">
+                    <span class="titulo-conteo-cat">Categorías Registradas (<span id="conteo-categorias-total">0</span>)</span>
+                    <span class="hint-lista-cat">Disponibles en el mostrador y en alta de productos</span>
+                </div>
+                <div class="tabla-scroll-categorias">
+                    <table class="tabla-moderna" id="tabla-gestion-categorias">
+                        <thead>
+                            <tr>
+                                <th style="width: 70px; text-align: center;">Icono</th>
+                                <th>Nombre</th>
+                                <th style="width: 140px; text-align: center;">Productos</th>
+                                <th style="width: 100px; text-align: center;">Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tbody-gestion-categorias">
+                            <!-- Filas dinámicas -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="modal-acciones" style="margin-top: 18px;">
+                <button type="button" class="btn-cancelar" onclick="cerrarModales()">Listo / Cerrar</button>
             </div>
         </div>
     </div>

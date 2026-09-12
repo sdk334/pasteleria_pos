@@ -524,20 +524,31 @@ async function abrirModalCierreAdministrativo() {
     if (lblApertura) lblApertura.textContent = `$${apertura.toFixed(2)}`;
 
     try {
-        const fechaTurno = (Estado.turno && Estado.turno.fechaApertura)
-            ? Estado.turno.fechaApertura.split(' ')[0]
-            : null;
-        const fecha = Estado.fechaCorteSeleccionada || fechaTurno || obtenerFechaLocalHoy();
-        const corte = await Puente.invocar('obtenerCorteConsolidadoDia', fecha);
-        const vEf = (corte && corte.ventasEfectivo) || 0;
-        const totGastos = (corte && corte.totalGastos) || 0;
-        const esperado = apertura + vEf - totGastos;
+        let vEf = 0;
+        let totGastos = 0;
+        let esperado = apertura;
+
+        // IMPORTANTE: Consultar el corte exclusivo del turno actual que se está cerrando,
+        // garantizando que NO se acumulen ventas ni gastos de turnos anteriores de la jornada.
+        if (Estado.turno && (Estado.turno.id || Estado.turno.existe)) {
+            const turnoId = Estado.turno.id;
+            const corteTurno = await Puente.invocar('obtenerCorteTurno', turnoId);
+            if (corteTurno && corteTurno.exito) {
+                vEf = corteTurno.ventasEfectivo || 0;
+                totGastos = corteTurno.totalGastos || 0;
+                esperado = corteTurno.efectivoEsperado !== undefined ? corteTurno.efectivoEsperado : (apertura + vEf - totGastos);
+                if (corteTurno.montoApertura !== undefined) {
+                    if (lblApertura) lblApertura.textContent = `$${corteTurno.montoApertura.toFixed(2)}`;
+                }
+            }
+        }
         cierreAdminEsperadoActual = esperado;
 
         if (lblVentasEfvo) lblVentasEfvo.textContent = `+$${vEf.toFixed(2)}`;
         if (lblGastos) lblGastos.textContent = `-$${totGastos.toFixed(2)}`;
         if (lblEsperado) lblEsperado.textContent = `$${esperado.toFixed(2)}`;
     } catch (e) {
+        console.error('Error calculando esperado para cierre administrativo:', e);
         cierreAdminEsperadoActual = apertura;
         if (lblEsperado) lblEsperado.textContent = `$${apertura.toFixed(2)}`;
     }
@@ -624,9 +635,10 @@ async function confirmarCierreAdministrativo() {
             if (imprimir) {
                 mostrarNotificacion('Ticket de corte enviado a la cola de impresión.', 'info');
             }
-            // Recargar datos completos del corte
-            await cargarListaTurnosCorte();
-            await cargarTablaTurnosCorte();
+            // Recargar datos completos del corte sin acumulación
+            turnoSeleccionadoCorteId = null;
+            await cargarDetalleCorte();
+            await actualizarInfoTurnoCorte();
         } else {
             mostrarNotificacion((res && res.mensaje) || 'No se pudo guardar el corte de caja.', 'error');
         }
@@ -1532,13 +1544,104 @@ function cambiarTabCorte(tab) {
 }
 window.cambiarTabCorte = cambiarTabCorte;
 
-async function cargarDetalleCorte(fechaParam) {
+let turnoSeleccionadoCorteId = null;
+
+function seleccionarTurnoCorte(turnoId) {
+    turnoSeleccionadoCorteId = turnoId;
+    cargarDetalleCorte(Estado.fechaCorteSeleccionada, turnoId);
+}
+window.seleccionarTurnoCorte = seleccionarTurnoCorte;
+
+function renderizarSelectorTurnosCorte(listaTurnos, modoActual, fecha) {
+    const contenedor = document.getElementById('corte-selector-turnos');
+    if (!contenedor) return;
+
+    if (!listaTurnos || listaTurnos.length === 0) {
+        contenedor.innerHTML = '';
+        contenedor.style.display = 'none';
+        return;
+    }
+
+    contenedor.style.display = 'flex';
+    contenedor.innerHTML = '';
+
+    // Si hay turnos en el día, permitir alternar entre cada turno individual y el consolidado
+    const turnosOrdenados = [...listaTurnos].sort((a, b) => a.id - b.id);
+
+    turnosOrdenados.forEach(t => {
+        const esActivo = (modoActual === t.id);
+        const esAbierto = (t.estado === 'ABIERTO');
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `chip-selector-turno ${esActivo ? 'activo' : ''}`;
+        const dotClase = esAbierto ? 'dot-abierto' : 'dot-cerrado';
+        const estadoEtiqueta = esAbierto ? '🟢 En curso' : '📁 Concluido';
+        chip.innerHTML = `
+            <span class="dot-estado-turno ${dotClase}"></span>
+            <span>Turno #${t.id} (${t.cajero}) • ${estadoEtiqueta}</span>
+        `;
+        chip.onclick = () => seleccionarTurnoCorte(t.id);
+        contenedor.appendChild(chip);
+    });
+
+    // Chip de Consolidado del Día completo
+    const chipConsolidado = document.createElement('button');
+    chipConsolidado.type = 'button';
+    chipConsolidado.className = `chip-selector-turno ${modoActual === 'consolidado' ? 'activo' : ''}`;
+    chipConsolidado.innerHTML = `
+        <span class="dot-estado-turno dot-consolidado"></span>
+        <span>📊 Consolidado del Día (${listaTurnos.length} ${listaTurnos.length === 1 ? 'jornada' : 'jornadas'})</span>
+    `;
+    chipConsolidado.onclick = () => seleccionarTurnoCorte('consolidado');
+    contenedor.appendChild(chipConsolidado);
+}
+
+async function cargarDetalleCorte(fechaParam, turnoIdParam) {
     const fecha = fechaParam || Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
     Estado.fechaCorteSeleccionada = fecha;
     actualizarBarraNavegacionFecha();
 
+    const hoy = obtenerFechaLocalHoy();
+    const esHoy = (fecha === hoy);
+
+    if (turnoIdParam !== undefined) {
+        turnoSeleccionadoCorteId = turnoIdParam;
+    }
+
+    let listaTurnos = [];
     try {
-        const corte = await Puente.invocar('obtenerCorteConsolidadoDia', fecha);
+        listaTurnos = await Puente.invocar('obtenerListaTurnosDia', fecha) || [];
+    } catch (e) {
+        console.error('Error al obtener lista de turnos:', e);
+    }
+
+    const turnoActivoDia = listaTurnos.find(t => t.estado === 'ABIERTO');
+
+    // Regla de negocio para no acumular:
+    // Si hay un turno activo hoy y no se ha seleccionado explícitamente otro modo,
+    // SE MUESTRA EL TURNO ACTIVO (sus números exactos de caja, sin mezclar turnos previos).
+    if (turnoSeleccionadoCorteId === undefined || turnoSeleccionadoCorteId === null) {
+        if (turnoActivoDia) {
+            turnoSeleccionadoCorteId = turnoActivoDia.id;
+        } else if (listaTurnos.length === 1) {
+            turnoSeleccionadoCorteId = listaTurnos[0].id;
+        } else {
+            turnoSeleccionadoCorteId = 'consolidado';
+        }
+    }
+
+    renderizarSelectorTurnosCorte(listaTurnos, turnoSeleccionadoCorteId, fecha);
+
+    try {
+        let corte = null;
+        const esCorteTurno = (turnoSeleccionadoCorteId !== 'consolidado' && turnoSeleccionadoCorteId);
+
+        if (esCorteTurno) {
+            corte = await Puente.invocar('obtenerCorteTurno', turnoSeleccionadoCorteId);
+        } else {
+            corte = await Puente.invocar('obtenerCorteConsolidadoDia', fecha);
+        }
+
         if (corte && corte.exito) {
             const totalVentas = (corte.ventasEfectivo || 0) + (corte.ventasTarjeta || 0) + (corte.ventasTransferencia || 0);
 
@@ -1561,10 +1664,24 @@ async function cargarDetalleCorte(fechaParam) {
             if (elEsperado) elEsperado.textContent = `$${(corte.efectivoEsperado || 0).toFixed(2)}`;
             if (elTotVentas) elTotVentas.textContent = `$${totalVentas.toFixed(2)}`;
 
-            const difEl = document.getElementById('corte-diferencia');
-            const hoy = obtenerFechaLocalHoy();
+            // Subtítulos informativos
+            const subArqueo = document.querySelector('.tarjeta-corte-efectivo .corte-panel-cabecera p');
+            const titVentas = document.querySelector('.tarjeta-corte-ventas .corte-panel-cabecera h3');
+            const subVentas = document.querySelector('.tarjeta-corte-ventas .corte-panel-cabecera p');
 
-            if (corte.hayTurnosAbiertos || (fecha === hoy && Estado.turno && Estado.turno.existe)) {
+            if (esCorteTurno) {
+                if (subArqueo) subArqueo.textContent = `Arqueo y balance — Turno #${corte.turnoId} (${corte.cajero || ''})`;
+                if (titVentas) titVentas.textContent = `Ventas del Turno #${corte.turnoId}`;
+                if (subVentas) subVentas.textContent = `Ingresos por método de pago — Turno #${corte.turnoId}`;
+            } else {
+                if (subArqueo) subArqueo.textContent = `Arqueo consolidado del día (${corte.totalTurnos || 0} jornadas)`;
+                if (titVentas) titVentas.textContent = `Ventas Totales del Día`;
+                if (subVentas) subVentas.textContent = `Ingresos consolidados por método de pago`;
+            }
+
+            const difEl = document.getElementById('corte-diferencia');
+
+            if (corte.estado === 'ABIERTO' || (!esCorteTurno && corte.hayTurnosAbiertos)) {
                 if (elContado) elContado.textContent = 'En curso';
                 if (difEl) {
                     difEl.textContent = '⏳ En curso';
@@ -1595,14 +1712,14 @@ async function cargarDetalleCorte(fechaParam) {
                 badgeVentas.textContent = corte.cantidadVentas;
             }
             const badgeTurnos = document.getElementById('badge-conteo-turnos');
-            if (badgeTurnos && corte.totalTurnos !== undefined) {
-                badgeTurnos.textContent = corte.totalTurnos;
+            if (badgeTurnos) {
+                badgeTurnos.textContent = listaTurnos.length;
             }
 
             // Sincronizar SIEMPRE ventas, gastos y turnos para que todas las pestañas y sus contadores estén al día
             await Promise.all([
-                cargarVentasDiaConsolidado(fecha),
-                cargarGastosDiaConsolidado(fecha),
+                cargarVentasDiaConsolidado(fecha, esCorteTurno ? corte.turnoId : null),
+                cargarGastosDiaConsolidado(fecha, esCorteTurno ? corte.turnoId : null),
                 cargarTablaTurnosCorte(fecha)
             ]);
         } else {
@@ -1645,7 +1762,14 @@ async function cargarTablaTurnosCorte(fechaParam) {
             if (esAdmin && t.esVacio && t.estado === 'CERRADO') {
                 accionHtml = `<button type="button" class="btn-descartar-turno" onclick="descartarTurnoVacio(${t.id})" title="Eliminar turno de prueba sin operaciones">🗑️ Descartar</button>`;
             } else if (esAdmin && t.estado === 'ABIERTO') {
-                accionHtml = `<button type="button" class="btn-accion-dorado" style="padding:4px 8px; font-size:11px;" onclick="solicitarCierreTurno()">🧾 Hacer Corte</button>`;
+                accionHtml = `
+                    <div style="display: flex; gap: 6px; justify-content: center;">
+                        <button type="button" class="btn-cant" style="width:auto; padding:4px 8px; font-size:11px;" onclick="seleccionarTurnoCorte(${t.id})" title="Ver arqueo de este turno">👁️ Ver</button>
+                        <button type="button" class="btn-accion-dorado" style="padding:4px 8px; font-size:11px;" onclick="solicitarCierreTurno()">🧾 Hacer Corte</button>
+                    </div>
+                `;
+            } else if (esAdmin) {
+                accionHtml = `<button type="button" class="btn-cant" style="width:auto; padding:4px 10px; font-size:11px;" onclick="seleccionarTurnoCorte(${t.id})" title="Ver arqueo y balance de este turno">👁️ Ver Corte</button>`;
             }
 
             tr.innerHTML = `
@@ -1676,6 +1800,7 @@ async function descartarTurnoVacio(turnoId) {
         const res = await Puente.invocar('eliminarTurnoVacio', turnoId);
         if (res && res.exito) {
             mostrarNotificacion(res.mensaje || 'Turno eliminado correctamente.', 'exito');
+            turnoSeleccionadoCorteId = null;
             await cargarDetalleCorte(Estado.fechaCorteSeleccionada);
             await cargarTablaTurnosCorte(Estado.fechaCorteSeleccionada);
         } else {
@@ -1687,24 +1812,28 @@ async function descartarTurnoVacio(turnoId) {
 }
 window.descartarTurnoVacio = descartarTurnoVacio;
 
-async function cargarVentasDiaConsolidado(fechaParam) {
+async function cargarVentasDiaConsolidado(fechaParam, turnoIdFiltro) {
     const fecha = fechaParam || Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
     const tbody = document.querySelector('#tabla-ventas-corte tbody');
     if (!tbody) return;
     tbody.innerHTML = '';
-    const ventas = await Puente.invocar('obtenerHistorialVentasDia', fecha);
+    let ventas = await Puente.invocar('obtenerHistorialVentasDia', fecha) || [];
+
+    if (turnoIdFiltro) {
+        ventas = ventas.filter(v => v.turnoId === turnoIdFiltro);
+    }
 
     const badgeVentas = document.getElementById('badge-conteo-ventas');
     if (badgeVentas) badgeVentas.textContent = (ventas || []).length;
     const resMovs = document.getElementById('corte-resumen-movimientos');
     if (resMovs) {
-        const textoDia = fecha === obtenerFechaLocalHoy() ? 'hoy' : fecha;
-        resMovs.textContent = `${(ventas || []).length} ventas registradas (${textoDia})`;
+        const contexto = turnoIdFiltro ? `Turno #${turnoIdFiltro}` : (fecha === obtenerFechaLocalHoy() ? 'hoy' : fecha);
+        resMovs.textContent = `${(ventas || []).length} ventas registradas (${contexto})`;
     }
 
     if (!ventas || ventas.length === 0) {
         const tr = document.createElement('tr');
-        tr.innerHTML = '<td colspan="6" style="text-align:center; color:#94a3b8; padding:25px; font-style:italic;">No hay ventas registradas en esta fecha.</td>';
+        tr.innerHTML = '<td colspan="6" style="text-align:center; color:#94a3b8; padding:25px; font-style:italic;">No hay ventas registradas en esta vista.</td>';
         tbody.appendChild(tr);
         return;
     }
@@ -1727,19 +1856,23 @@ async function cargarVentasDiaConsolidado(fechaParam) {
     });
 }
 
-async function cargarGastosDiaConsolidado(fechaParam) {
+async function cargarGastosDiaConsolidado(fechaParam, turnoIdFiltro) {
     const fecha = fechaParam || Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
     const tbody = document.querySelector('#tabla-gastos-corte tbody');
     if (!tbody) return;
     tbody.innerHTML = '';
-    const gastos = await Puente.invocar('obtenerGastosDia', fecha);
+    let gastos = await Puente.invocar('obtenerGastosDia', fecha) || [];
+
+    if (turnoIdFiltro) {
+        gastos = gastos.filter(g => g.turnoId === turnoIdFiltro);
+    }
 
     const badgeGastos = document.getElementById('badge-conteo-gastos');
     if (badgeGastos) badgeGastos.textContent = (gastos || []).length;
 
     if (!gastos || gastos.length === 0) {
         const tr = document.createElement('tr');
-        tr.innerHTML = '<td colspan="6" style="text-align:center; color:#94a3b8; padding:25px; font-style:italic;">No hay gastos registrados en esta fecha.</td>';
+        tr.innerHTML = '<td colspan="6" style="text-align:center; color:#94a3b8; padding:25px; font-style:italic;">No hay gastos registrados en esta vista.</td>';
         tbody.appendChild(tr);
         return;
     }
@@ -1764,12 +1897,23 @@ async function cargarGastosDiaConsolidado(fechaParam) {
 
 async function imprimirCorteActual() {
     const fecha = Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
-    mostrarNotificacion(`Enviando corte del ${fecha} a la impresora...`);
-    const res = await Puente.invocar('imprimirCorteConsolidadoDia', fecha);
-    if (res.sinPapel) {
-        mostrarAlertaSinPapel(res.mensaje);
+    const modo = turnoSeleccionadoCorteId;
+    if (modo && modo !== 'consolidado') {
+        mostrarNotificacion(`Imprimiendo ticket del Turno #${modo}...`);
+        const res = await Puente.invocar('imprimirCorteCaja', modo);
+        if (res.sinPapel) {
+            mostrarAlertaSinPapel(res.mensaje);
+        } else {
+            mostrarNotificacion(res.mensaje, res.exito ? 'exito' : 'error');
+        }
     } else {
-        mostrarNotificacion(res.mensaje, res.exito ? 'exito' : 'error');
+        mostrarNotificacion(`Enviando corte consolidado del ${fecha} a la impresora...`);
+        const res = await Puente.invocar('imprimirCorteConsolidadoDia', fecha);
+        if (res.sinPapel) {
+            mostrarAlertaSinPapel(res.mensaje);
+        } else {
+            mostrarNotificacion(res.mensaje, res.exito ? 'exito' : 'error');
+        }
     }
 }
 
@@ -2416,10 +2560,13 @@ async function visualizarReportePdfRango() {
 
 async function visualizarReportePdfCorteActual() {
     const fecha = Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
+    const modo = turnoSeleccionadoCorteId;
+    const turnoFiltro = (modo && modo !== 'consolidado') ? modo : 0;
+    const subtitulo = turnoFiltro > 0 ? `Turno #${turnoFiltro}` : fecha;
 
-    mostrarNotificacion(`Cargando corte completo con folios (${fecha})...`, 'info');
+    mostrarNotificacion(`Cargando corte completo con folios (${subtitulo})...`, 'info');
     try {
-        const res = await Puente.invocar('obtenerDatosCorteCompleto', fecha, fecha, 0);
+        const res = await Puente.invocar('obtenerDatosCorteCompleto', fecha, fecha, turnoFiltro);
         if (res && res.exito) {
             renderizarHojaReportePdf(res);
             document.getElementById('modal-visor-pdf')?.classList.remove('oculto');

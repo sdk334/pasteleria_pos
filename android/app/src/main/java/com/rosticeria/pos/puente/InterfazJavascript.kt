@@ -853,8 +853,8 @@ class InterfazJavascript(
     @JavascriptInterface
     fun obtenerCorteTurno(turnoId: Long): String {
         val res = JSONObject()
-        if (usuarioActualRol != "ADMINISTRADOR") {
-            return res.put("exito", false).put("mensaje", "Acceso denegado: solo Administradores.").toString()
+        if (usuarioActualId == null) {
+            return res.put("exito", false).put("mensaje", "Acceso denegado: sin sesión.").toString()
         }
 
         val db = dbHelper.readableDatabase
@@ -871,11 +871,12 @@ class InterfazJavascript(
         val apertura = curTurno.getString(curTurno.getColumnIndexOrThrow("fecha_apertura"))
         val cierre = curTurno.getString(curTurno.getColumnIndexOrThrow("fecha_cierre")) ?: "En curso"
         val montoInicial = curTurno.getDouble(curTurno.getColumnIndexOrThrow("monto_apertura"))
-        val contado = curTurno.getDouble(curTurno.getColumnIndexOrThrow("efectivo_contado"))
+        val idxContado = curTurno.getColumnIndexOrThrow("efectivo_contado")
+        val contado = if (curTurno.isNull(idxContado)) 0.0 else curTurno.getDouble(idxContado)
         val estado = curTurno.getString(curTurno.getColumnIndexOrThrow("estado"))
         curTurno.close()
 
-        // Ventas por método de pago
+        // Ventas por método de pago para este turno exclusivo
         var vEf = 0.0
         var vTar = 0.0
         var vTrans = 0.0
@@ -892,16 +893,28 @@ class InterfazJavascript(
         }
         curVentas.close()
 
-        // Gastos
+        // Gastos de este turno exclusivo
         var gastos = 0.0
         val curG = db.rawQuery("SELECT SUM(monto) FROM gastos WHERE turno_id = ?", arrayOf(turnoId.toString()))
-        if (curG.moveToFirst()) gastos = curG.getDouble(0)
+        if (curG.moveToFirst() && !curG.isNull(0)) gastos = curG.getDouble(0)
         curG.close()
+
+        // Conteo de transacciones
+        var cantVentas = 0
+        val curCantV = db.rawQuery("SELECT COUNT(*) FROM ventas WHERE turno_id = ? AND anulada = 0", arrayOf(turnoId.toString()))
+        if (curCantV.moveToFirst()) cantVentas = curCantV.getInt(0)
+        curCantV.close()
+
+        var cantGastos = 0
+        val curCantG = db.rawQuery("SELECT COUNT(*) FROM gastos WHERE turno_id = ?", arrayOf(turnoId.toString()))
+        if (curCantG.moveToFirst()) cantGastos = curCantG.getInt(0)
+        curCantG.close()
 
         val esperado = montoInicial + vEf - gastos
         val diferencia = if (estado == "ABIERTO") 0.0 else (contado - esperado)
 
         res.put("exito", true)
+        res.put("esConsolidado", false)
         res.put("turnoId", turnoId)
         res.put("cajero", cajero)
         res.put("apertura", apertura)
@@ -913,6 +926,8 @@ class InterfazJavascript(
         res.put("ventasTransferencia", vTrans)
         res.put("totalVentas", vEf + vTar + vTrans)
         res.put("totalGastos", gastos)
+        res.put("cantidadVentas", cantVentas)
+        res.put("cantidadGastos", cantGastos)
         res.put("efectivoEsperado", esperado)
         res.put("efectivoContado", contado)
         res.put("diferencia", diferencia)
@@ -962,18 +977,25 @@ class InterfazJavascript(
         )
 
         var montoInicialTotal = 0.0
+        var primerMontoApertura = 0.0
         var contadoTotal = 0.0
         var totalTurnos = 0
         var hayTurnosAbiertos = false
 
         while (curTurnos.moveToNext()) {
             totalTurnos++
-            montoInicialTotal += curTurnos.getDouble(3)
+            val montoAp = curTurnos.getDouble(3)
+            if (totalTurnos == 1) {
+                primerMontoApertura = montoAp
+            }
+            montoInicialTotal += montoAp
             val estado = curTurnos.getString(5)
             if (estado == "ABIERTO") {
                 hayTurnosAbiertos = true
             } else {
-                contadoTotal += curTurnos.getDouble(4)
+                if (!curTurnos.isNull(4)) {
+                    contadoTotal += curTurnos.getDouble(4)
+                }
             }
         }
         curTurnos.close()
@@ -1021,8 +1043,10 @@ class InterfazJavascript(
         }
         curCantVentas.close()
 
-        val esperado = montoInicialTotal + vEf - totalGastos
-        val diferencia = if (hayTurnosAbiertos) 0.0 else (contadoTotal - esperado)
+        // El fondo base de operación del día es el fondo inicial del primer turno (evita duplicar fondos en cambios de turno)
+        val fondoOperacionDia = if (totalTurnos <= 1) montoInicialTotal else primerMontoApertura
+        val esperado = fondoOperacionDia + vEf - totalGastos
+        val diferencia = if (hayTurnosAbiertos) 0.0 else (contadoTotal - (montoInicialTotal + vEf - totalGastos))
 
         res.put("exito", true)
         res.put("esConsolidado", true)
@@ -1033,7 +1057,8 @@ class InterfazJavascript(
         res.put("apertura", "$fechaFiltro (Todos los turnos)")
         res.put("cierre", if (hayTurnosAbiertos) "Turnos aún abiertos" else "Cerrados")
         res.put("estado", if (hayTurnosAbiertos) "ABIERTO" else "CERRADO")
-        res.put("montoApertura", montoInicialTotal)
+        res.put("montoApertura", fondoOperacionDia)
+        res.put("sumaAperturasTurnos", montoInicialTotal)
         res.put("ventasEfectivo", vEf)
         res.put("ventasTarjeta", vTar)
         res.put("ventasTransferencia", vTrans)
@@ -1044,6 +1069,7 @@ class InterfazJavascript(
         res.put("efectivoEsperado", esperado)
         res.put("efectivoContado", contadoTotal)
         res.put("diferencia", diferencia)
+        res.put("flujoNetoEfectivo", vEf - totalGastos)
         return res.toString()
     }
 
@@ -1054,7 +1080,7 @@ class InterfazJavascript(
         val db = dbHelper.readableDatabase
         val cursor = db.rawQuery(
             """
-            SELECT v.id, v.folio, v.fecha, v.total, v.metodo_pago, v.anulada, u.nombre as cajero
+            SELECT v.id, v.folio, v.fecha, v.total, v.metodo_pago, v.anulada, u.nombre as cajero, v.turno_id
             FROM ventas v
             JOIN usuarios u ON v.usuario_id = u.id
             WHERE date(v.fecha) = ?
@@ -1071,6 +1097,7 @@ class InterfazJavascript(
                 put("metodoPago", cursor.getString(4))
                 put("anulada", cursor.getInt(5) == 1)
                 put("cajero", cursor.getString(6))
+                put("turnoId", cursor.getLong(7))
             }
             lista.put(obj)
         }
@@ -1084,7 +1111,7 @@ class InterfazJavascript(
         val fechaFiltro = if (fechaStr.isNotBlank()) fechaStr.trim() else formatoSoloFecha.format(Date())
         val db = dbHelper.readableDatabase
         val cursor = db.rawQuery(
-            "SELECT g.id, g.motivo, g.monto, g.fecha, u.nombre as cajero, g.modificado_por_admin FROM gastos g JOIN usuarios u ON g.usuario_id = u.id WHERE date(g.fecha) = ? ORDER BY g.id DESC",
+            "SELECT g.id, g.motivo, g.monto, g.fecha, u.nombre as cajero, g.modificado_por_admin, g.turno_id FROM gastos g JOIN usuarios u ON g.usuario_id = u.id WHERE date(g.fecha) = ? ORDER BY g.id DESC",
             arrayOf(fechaFiltro)
         )
         while (cursor.moveToNext()) {
@@ -1095,6 +1122,7 @@ class InterfazJavascript(
                 put("fecha", cursor.getString(3))
                 put("cajero", cursor.getString(4))
                 put("modificadoPorAdmin", cursor.getInt(5) == 1)
+                put("turnoId", cursor.getLong(6))
             }
             lista.put(obj)
         }

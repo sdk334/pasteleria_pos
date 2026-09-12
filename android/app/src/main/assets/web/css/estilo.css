@@ -1334,5 +1334,65 @@ body, html {
     font-weight: 700;
 }
 
+/* Selector dinámico de turnos para el Corte */
+.corte-selector-turnos {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    overflow-x: auto;
+    padding: 6px 2px 14px 2px;
+    margin-bottom: 8px;
+    scrollbar-width: thin;
+}
 
+.chip-selector-turno {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: 20px;
+    background: #231b14;
+    border: 1.5px solid rgba(245, 158, 11, 0.25);
+    color: #cbd5e1;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
 
+.chip-selector-turno:hover {
+    background: #2f2317;
+    border-color: rgba(245, 158, 11, 0.55);
+    color: #f8fafc;
+    transform: translateY(-1px);
+}
+
+.chip-selector-turno.activo {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.3) 0%, rgba(217, 119, 6, 0.2) 100%);
+    border-color: #f59e0b;
+    color: #fbbf24;
+    box-shadow: 0 0 14px rgba(245, 158, 11, 0.35);
+}
+
+.chip-selector-turno .dot-estado-turno {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.chip-selector-turno .dot-abierto {
+    background: #22c55e;
+    box-shadow: 0 0 8px #22c55e;
+}
+
+.chip-selector-turno .dot-cerrado {
+    background: #94a3b8;
+}
+
+.chip-selector-turno .dot-consolidado {
+    background: #f59e0b;
+    box-shadow: 0 0 8px rgba(245, 158, 11, 0.6);
+}

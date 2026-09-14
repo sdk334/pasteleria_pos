@@ -2453,6 +2453,18 @@ function cargarPantallaConfiguracion() {
     document.getElementById('cfg-impresora-puerto').value = cfg.impresora_puerto || '9100';
     document.getElementById('cfg-impresora-ancho').value = cfg.impresora_ancho || '58';
 
+    const selAncho = document.getElementById('cfg-impresora-ancho');
+    if (selAncho && !selAncho.dataset.listenerAdjunto) {
+        selAncho.dataset.listenerAdjunto = 'true';
+        selAncho.addEventListener('change', async (e) => {
+            const nuevoAncho = e.target.value;
+            if (Estado.configuracion) {
+                Estado.configuracion.impresora_ancho = nuevoAncho;
+            }
+            await Puente.invocar('guardarPreferenciaAncho', nuevoAncho);
+        });
+    }
+
     cambiarTipoConexionImpresora();
     recargarImpresorasBluetooth(cfg.impresora_mac || '');
 
@@ -2500,6 +2512,8 @@ async function probarImpresion() {
     const tipo = document.getElementById('cfg-impresora-tipo')?.value || 'BLUETOOTH';
     const select = document.getElementById('cfg-impresora-seleccion');
     const inputMac = document.getElementById('cfg-impresora-mac');
+    const anchoSelect = document.getElementById('cfg-impresora-ancho');
+    const ancho = parseInt(anchoSelect?.value) || 58;
 
     let mac = (inputMac ? inputMac.value.trim() : '') || (select ? select.value.trim() : '');
     if (inputMac && mac) inputMac.value = mac;
@@ -2509,8 +2523,8 @@ async function probarImpresion() {
         return;
     }
 
-    mostrarNotificacion('Conectando con impresora y enviando ticket...');
-    const res = await Puente.invocar('probarImpresora', mac);
+    mostrarNotificacion(`Conectando con impresora (${ancho}mm) y enviando ticket...`);
+    const res = await Puente.invocar('probarImpresora', JSON.stringify({ mac, ancho }));
     if (res.sinPapel) {
         mostrarAlertaSinPapel(res.mensaje);
     } else {
@@ -2519,6 +2533,7 @@ async function probarImpresion() {
 
     if (res.exito && Estado.configuracion) {
         Estado.configuracion.impresora_mac = mac;
+        Estado.configuracion.impresora_ancho = ancho.toString();
     }
 }
 

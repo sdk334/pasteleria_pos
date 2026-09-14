@@ -1315,39 +1315,78 @@ class InterfazJavascript(
         }
     }
 
+    private fun guardarClaveConfig(clave: String, valor: String) {
+        try {
+            val db = dbHelper.writableDatabase
+            val cv = ContentValues().apply {
+                put("clave", clave)
+                put("valor", valor)
+            }
+            db.insertWithOnConflict("configuracion", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+        } catch (e: Exception) {
+            Log.e("RosticeriaPOS", "Error actualizando $clave: ${e.message}")
+        }
+    }
+
+    @JavascriptInterface
+    fun guardarPreferenciaAncho(ancho: String): String {
+        val anchoInt = ancho.toIntOrNull() ?: 58
+        guardarClaveConfig("impresora_ancho", anchoInt.toString())
+        return JSONObject().put("exito", true).toString()
+    }
+
     @JavascriptInterface
     fun probarImpresora(): String {
         return probarImpresora("")
     }
 
     @JavascriptInterface
-    fun probarImpresora(macParam: String): String {
+    fun probarImpresora(macParam: String, anchoParam: String): String {
+        val anchoInt = anchoParam.toIntOrNull() ?: 0
+        val json = JSONObject().apply {
+            put("mac", macParam)
+            if (anchoInt > 0) put("ancho", anchoInt)
+        }
+        return probarImpresora(json.toString())
+    }
+
+    @JavascriptInterface
+    fun probarImpresora(param: String): String {
+        var mac = ""
+        var ancho = 0
+
+        val paramTrim = param.trim()
+        if (paramTrim.startsWith("{")) {
+            try {
+                val json = JSONObject(paramTrim)
+                mac = json.optString("mac", "").trim()
+                ancho = json.optInt("ancho", 0)
+            } catch (e: Exception) {
+                mac = paramTrim
+            }
+        } else {
+            mac = paramTrim
+        }
+
         val config = JSONObject(obtenerConfiguracion())
         val nombreNegocio = config.optString("negocio_nombre", "ROSTICERIA POS")
         val tipo = config.optString("impresora_tipo", "BLUETOOTH")
-        var mac = macParam.trim()
+
         if (mac.isBlank()) {
             mac = config.optString("impresora_mac", "").trim()
         } else {
-            // Guardar la MAC automáticamente en la base de datos para persistirla de inmediato
-            try {
-                val db = dbHelper.writableDatabase
-                val cv = ContentValues().apply {
-                    put("valor", mac)
-                }
-                val filas = db.update("configuracion", cv, "clave = 'impresora_mac'", null)
-                if (filas == 0) {
-                    cv.put("clave", "impresora_mac")
-                    db.insert("configuracion", null, cv)
-                }
-            } catch (e: Exception) {
-                Log.e("RosticeriaPOS", "Error actualizando MAC: ${e.message}")
-            }
+            guardarClaveConfig("impresora_mac", mac)
         }
+
+        if (ancho > 0) {
+            guardarClaveConfig("impresora_ancho", ancho.toString())
+        } else {
+            ancho = config.optInt("impresora_ancho", 58)
+        }
+        val columnas = ImpresoraEscPos.resolverColumnas(ancho)
+
         val ip = config.optString("impresora_ip", "192.168.1.200")
         val puerto = config.optInt("impresora_puerto", 9100)
-        val ancho = config.optInt("impresora_ancho", 58)
-        val columnas = ImpresoraEscPos.resolverColumnas(ancho)
 
         if (tipo == "BLUETOOTH" && mac.isBlank()) {
             return JSONObject()
@@ -1356,13 +1395,14 @@ class InterfazJavascript(
                 .toString()
         }
 
+        val modoPapel = if (columnas == 48) "80mm" else "58mm"
         val itemsPrueba = listOf(
-            ImpresoraEscPos.FilaItem(1, "Pollo Entero Rosticero", 195.0, 195.0, "Prueba de impresión exitosa")
+            ImpresoraEscPos.FilaItem(1, "Pollo Entero Rosticero", 195.0, 195.0, "Prueba de impresion exitosa ($modoPapel)")
         )
         val pieAdicional = config.optString("negocio_mensaje_adicional", "")
-        val pie = config.optString("negocio_mensaje", "Configuración validada")
+        val pie = config.optString("negocio_mensaje", "Configuracion validada")
         val bytes = ImpresoraEscPos.generarTicketVenta(
-            nombreNegocio, "IMPRESIÓN DE PRUEBA", "TEST OK", pie, pieAdicional,
+            nombreNegocio, "IMPRESION DE PRUEBA ($modoPapel)", "TEST OK", pie, pieAdicional,
             9999L, formatoFecha.format(Date()), usuarioActualNombre ?: "Admin",
             itemsPrueba, 195.0, "EFECTIVO", 200.0, 5.0, columnas
         )

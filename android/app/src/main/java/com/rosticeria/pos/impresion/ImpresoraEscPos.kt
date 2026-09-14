@@ -32,14 +32,18 @@ object ImpresoraEscPos {
         return if (anchoOColumnas >= 75 || anchoOColumnas == 48) 48 else 32
     }
 
-    private fun normalizarTexto(texto: String): String {
-        return texto
-            .replace('Á', 'A')
-            .replace('É', 'E')
-            .replace('Í', 'I')
-            .replace('Ó', 'O')
-            .replace('Ú', 'U')
-            .replace('Ü', 'U')
+    fun normalizarTexto(texto: String): String {
+        if (texto.isEmpty()) return ""
+        val limpio = texto
+            .replace("¡", "")
+            .replace("¿", "")
+            .replace('ñ', 'n')
+            .replace('Ñ', 'N')
+            .replace('°', ' ')
+            .replace('º', ' ')
+            .replace('ª', ' ')
+        return java.text.Normalizer.normalize(limpio, java.text.Normalizer.Form.NFD)
+            .replace("\\p{InCombiningDiacriticalMarks}+".toRegex(), "")
     }
 
     private fun escribir(out: ByteArrayOutputStream, texto: String) {
@@ -227,8 +231,8 @@ object ImpresoraEscPos {
             // CANT (5) + DESCRIPCION (18) + TOTAL (9) = 32
             escribir(out, "CANT DESCRIPCION           TOTAL\n")
         } else {
-            // CANT (5) + DESCRIPCION (22) + PRECIO (10) + TOTAL (11) = 48
-            escribir(out, "CANT DESCRIPCION               PRECIO      TOTAL\n")
+            // CANT (5) + DESCRIPCION (23) + PRECIO (10) + TOTAL (10) = 48
+            escribir(out, "CANT DESCRIPCION                PRECIO     TOTAL\n")
         }
         out.write(ESC_NEGRITA_OFF)
 
@@ -254,11 +258,11 @@ object ImpresoraEscPos {
                     escribir(out, "     (${item.cantidad} x $%.2f)\n".format(item.precioUnitario))
                 }
             } else {
-                // 80mm: 5 cant + 22 desc + 10 precio + 11 total = 48
+                // 80mm: 5 cant + 23 desc + 10 precio + 10 total = 48
                 val precioStr = "$%.2f".format(item.precioUnitario).padStart(10)
-                val totalStr = subtotalStr.padStart(11)
-                val lineasDesc = dividirNombreProducto(item.nombre, maxLinea1 = 22, maxLineasResto = 42)
-                val primerDesc = (lineasDesc.getOrNull(0) ?: item.nombre.take(22)).padEnd(22)
+                val totalStr = subtotalStr.padStart(10)
+                val lineasDesc = dividirNombreProducto(item.nombre, maxLinea1 = 23, maxLineasResto = 43)
+                val primerDesc = (lineasDesc.getOrNull(0) ?: item.nombre.take(23)).padEnd(23)
                 escribir(out, "$cantStr$primerDesc$precioStr$totalStr\n")
 
                 for (i in 1 until lineasDesc.size) {

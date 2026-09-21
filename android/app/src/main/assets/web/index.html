@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Sistema POS — Rosticería</title>
+    <title>Sistema POS — Pastelería & Repostería</title>
     <link rel="stylesheet" href="css/estilo.css">
     <link rel="stylesheet" href="css/componentes.css">
 </head>
@@ -14,10 +14,10 @@
     <!-- 0. PANTALLA DE BLOQUEO Y ACTIVACIÓN DE LICENCIA (HARDWARE FINGERPRINT) -->
     <div id="pantalla-activacion" class="pantalla oculto pantalla-bloqueo-licencia">
         <div class="tarjeta-activacion-app">
-            <div class="icono-pollo-activacion">🍗</div>
+            <div class="icono-pollo-activacion icono-pasteleria-activacion">🎂</div>
             <h1 class="titulo-activacion">Activación Requerida</h1>
             <p class="subtitulo-activacion">
-                El sistema POS se encuentra bloqueado. Para comenzar a registrar ventas, active esta tableta con su
+                El sistema POS se encuentra bloqueado. Para comenzar a registrar ventas de pastelería, active esta tableta con su
                 código de licencia.
             </p>
 
@@ -65,14 +65,14 @@
     <!-- 1. PANTALLA DE ACCESO POR PIN CIEGO (60% IZQUIERDA LOGO / 40% DERECHA MATRIZ NÚMEROS) -->
     <div id="pantalla-acceso" class="pantalla activa pantalla-split">
 
-        <!-- Columna Izquierda 60%: Identidad y Logo de la Pollería -->
+        <!-- Columna Izquierda 60%: Identidad y Logo de la Pastelería -->
         <div class="acceso-branding-60">
-            <div class="logo-pollo-contenedor" id="contenedor-logo-login">
-                <span class="icono-pollo-gigante" id="icono-pollo-login">🍗</span>
-                <img id="img-logo-login" class="img-logo-personalizado oculto" alt="Logo de la Rosticería">
+            <div class="logo-pollo-contenedor logo-pasteleria-contenedor" id="contenedor-logo-login">
+                <span class="icono-pollo-gigante icono-pasteleria-gigante" id="icono-pollo-login">🎂</span>
+                <img id="img-logo-login" class="img-logo-personalizado oculto" alt="Logo de la Pastelería">
             </div>
-            <h1 class="titulo-polleria" id="login-titulo-negocio">ROSTICERÍA POS</h1>
-            <p class="lema-polleria">Sistema de Punto de Venta Especializado y Control Operativo</p>
+            <h1 class="titulo-polleria titulo-pasteleria" id="login-titulo-negocio">PASTELERÍA POS</h1>
+            <p class="lema-polleria lema-pasteleria">Punto de Venta Especializado · Repostería, Panadería & Cafetería</p>
             <div class="placa-sistema">SISTEMA DE PUNTO DE VENTA Y CAJA</div>
             <div class="ayuda-pin-demo">
 
@@ -135,6 +135,10 @@
                     <span class="icono-nav"></span>
                     <span class="texto-nav">Mostrador</span>
                 </button>
+                <button type="button" class="btn-nav" id="nav-btn-pedidos" onclick="navegarA('pedidos')">
+                    <span class="icono-nav"></span>
+                    <span class="texto-nav">🎂 Pedidos</span>
+                </button>
                 <button type="button" class="btn-nav" id="nav-btn-corte" onclick="navegarA('corte')">
                     <span class="icono-nav"></span>
                     <span class="texto-nav">Corte</span>
@@ -191,11 +195,12 @@
                     <!-- Selector de categorías de gran formato -->
                     <div class="pestañas-categorias" id="barra-categorias">
                         <button class="cat-pill activa" data-cat="TODOS">Todos</button>
-                        <button class="cat-pill" data-cat="Pollos">Pollos</button>
-                        <button class="cat-pill" data-cat="Combos">Combos</button>
-                        <button class="cat-pill" data-cat="Complementos">Complementos</button>
-                        <button class="cat-pill" data-cat="Salsas">Salsas</button>
-                        <button class="cat-pill" data-cat="Bebidas">Bebidas</button>
+                        <button class="cat-pill" data-cat="Pasteles">Pasteles</button>
+                        <button class="cat-pill" data-cat="Rebanadas">Rebanadas</button>
+                        <button class="cat-pill" data-cat="Tartas y Pays">Tartas y Pays</button>
+                        <button class="cat-pill" data-cat="Postres">Postres</button>
+                        <button class="cat-pill" data-cat="Panadería">Panadería</button>
+                        <button class="cat-pill" data-cat="Cafetería">Cafetería</button>
                     </div>
 
                     <!-- Cuadrícula de botones táctiles grandes -->
@@ -234,6 +239,55 @@
                         </button>
                     </div>
                 </aside>
+            </section>
+
+            <!-- VISTA PEDIDOS Y APARTADOS (PASTELERÍA) -->
+            <section id="vista-pedidos" class="seccion-vista oculto">
+                <div class="panel-pedidos-contenedor">
+                    <div class="panel-cabecera-pedidos">
+                        <div class="titulo-pedidos-bloque">
+                            <h2>🎂 Pedidos y Encargos de Pastelería</h2>
+                            <p class="subtitulo-pedidos">Control de apartados, anticipos, dedicatorias y liquidaciones al recoger</p>
+                        </div>
+                        <div class="acciones-pedidos-cabecera">
+                            <div class="buscador-pedidos-caja">
+                                <span class="icono-lupa">🔍</span>
+                                <input type="text" id="txt-buscar-pedidos" class="input-buscar-pedidos" placeholder="Buscar cliente, teléfono o #folio..." oninput="filtrarPedidos()">
+                                <button type="button" class="btn-limpiar-busqueda" onclick="limpiarBusquedaPedidos()" title="Limpiar búsqueda">✕</button>
+                            </div>
+                            <button type="button" class="btn-nuevo-encargo" onclick="navegarA('ventas')">
+                                <span>➕</span> Nuevo Encargo en Mostrador
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Filtros Rápidos de Pedidos -->
+                    <div class="filtros-pedidos-barra" id="filtros-pedidos-barra">
+                        <button type="button" class="filtro-pedido-pill activa" data-filtro="HOY" onclick="cambiarFiltroPedidos('HOY')">
+                            <span>🎂</span> Para Hoy <span class="contador-filtro" id="badge-cant-hoy">0</span>
+                        </button>
+                        <button type="button" class="filtro-pedido-pill" data-filtro="PENDIENTES" onclick="cambiarFiltroPedidos('PENDIENTES')">
+                            <span>⏳</span> Con Saldo Pendiente <span class="contador-filtro" id="badge-cant-pendientes">0</span>
+                        </button>
+                        <button type="button" class="filtro-pedido-pill" data-filtro="LISTOS" onclick="cambiarFiltroPedidos('LISTOS')">
+                            <span>✨</span> Listos en Vitrina
+                        </button>
+                        <button type="button" class="filtro-pedido-pill" data-filtro="LIQUIDADOS" onclick="cambiarFiltroPedidos('LIQUIDADOS')">
+                            <span>💰</span> Liquidados
+                        </button>
+                        <button type="button" class="filtro-pedido-pill" data-filtro="ENTREGADOS" onclick="cambiarFiltroPedidos('ENTREGADOS')">
+                            <span>✅</span> Entregados
+                        </button>
+                        <button type="button" class="filtro-pedido-pill" data-filtro="TODOS" onclick="cambiarFiltroPedidos('TODOS')">
+                            <span>📋</span> Todos
+                        </button>
+                    </div>
+
+                    <!-- Grid de Tarjetas de Pedidos -->
+                    <div class="contenedor-tarjetas-pedidos" id="grid-tarjetas-pedidos">
+                        <!-- Generado dinámicamente con JavaScript -->
+                    </div>
+                </div>
             </section>
 
             <!-- VISTA B: TURNO Y CORTE DE CAJA (CON BOTONES DE GASTO Y CIERRE INCORPORADOS) -->
@@ -635,7 +689,7 @@
                                         <div class="caja-preview-logo" id="caja-preview-logo"
                                             onclick="iniciarSeleccionLogo()" style="cursor: pointer;"
                                             title="Toca para cambiar el logo">
-                                            <span class="icono-preview-defecto" id="icono-preview-defecto">🍗</span>
+                                            <span class="icono-preview-defecto" id="icono-preview-defecto">🎂</span>
                                             <img id="img-preview-logo" class="img-preview-config oculto"
                                                 alt="Vista previa del logo">
                                         </div>
@@ -992,74 +1046,283 @@
         </div>
     </div>
 
-    <!-- Modal Cobro de Venta (RF-10, RF-11, RF-15) -->
+    <!-- Modal Cobro de Venta / Apartado con Anticipo -->
     <div id="modal-cobro" class="modal-fondo oculto">
         <div class="modal-tarjeta modal-cobro-tamano">
             <div class="modal-cobro-cabecera">
-                <h2>Total a Cobrar: <span id="modal-total-cobro" class="texto-verde">$0.00</span></h2>
+                <div>
+                    <h2>Total: <span id="modal-total-cobro" class="texto-verde">$0.00</span></h2>
+                    <p class="subtitulo-modal-cobro">Seleccione si es venta inmediata o encargo con anticipo</p>
+                </div>
                 <button class="btn-cerrar-x" onclick="cerrarModales()">✕</button>
             </div>
 
-            <!-- Selector de Método de Pago -->
-            <div class="metodos-pago-grid">
-                <button class="btn-metodo-pago activo" id="btn-pago-efectivo"
-                    onclick="seleccionarMetodoPago('EFECTIVO')">💵 Efectivo</button>
-                <button class="btn-metodo-pago" id="btn-pago-tarjeta" onclick="seleccionarMetodoPago('TARJETA')">💳
-                    Tarjeta</button>
-                <button class="btn-metodo-pago" id="btn-pago-transf" onclick="seleccionarMetodoPago('TRANSFERENCIA')">📱
-                    Transferencia</button>
+            <!-- Selector de Operación: Venta Inmediata vs Apartar Pedido -->
+            <div class="tabs-tipo-cobro">
+                <button type="button" class="tab-tipo-cobro activo" id="tab-cobro-inmediato" onclick="alternarTipoCobro('INMEDIATO')">
+                    <span>🛍️</span> Venta Inmediata (Contado)
+                </button>
+                <button type="button" class="tab-tipo-cobro" id="tab-cobro-apartado" onclick="alternarTipoCobro('APARTADO')">
+                    <span>🎂</span> Apartar con Anticipo
+                </button>
             </div>
 
-            <!-- Calculadora de Cambio para Efectivo -->
-            <div id="seccion-efectivo" class="seccion-efectivo">
-                <label>Monto Recibido del Cliente:</label>
-                <input type="number" id="txt-monto-recibido" class="input-monto-grande" step="any"
-                    oninput="calcularCambio()" onclick="abrirTecladoCobro()">
-
-                <!-- Billetes rápidos + Botón para digitar cantidad -->
-                <div class="billetes-rapidos" id="botones-billetes">
-                    <!-- Dinámico con sugerencias de billetes y botón de digitar cantidad -->
+            <!-- CONTENIDO A: VENTA INMEDIATA -->
+            <div id="seccion-cobro-inmediato">
+                <!-- Selector de Método de Pago -->
+                <div class="metodos-pago-grid">
+                    <button class="btn-metodo-pago activo" id="btn-pago-efectivo"
+                        onclick="seleccionarMetodoPago('EFECTIVO')">💵 Efectivo</button>
+                    <button class="btn-metodo-pago" id="btn-pago-tarjeta" onclick="seleccionarMetodoPago('TARJETA')">💳
+                        Tarjeta</button>
+                    <button class="btn-metodo-pago" id="btn-pago-transf" onclick="seleccionarMetodoPago('TRANSFERENCIA')">📱
+                        Transferencia</button>
                 </div>
 
-                <!-- Teclado Numérico Táctil para Efectivo (Desplegable) -->
-                <div id="teclado-efectivo-cobro" class="teclado-efectivo-cobro oculto">
-                    <div class="grid-teclado-cobro">
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('1')">1</button>
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('2')">2</button>
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('3')">3</button>
-                        <button type="button" class="btn-num-cobro btn-borrar-cobro" onclick="borrarUltimoDigitoCobro()"
-                            title="Borrar dígito">⌫</button>
+                <!-- Calculadora de Cambio para Efectivo -->
+                <div id="seccion-efectivo" class="seccion-efectivo">
+                    <label>Monto Recibido del Cliente:</label>
+                    <input type="number" id="txt-monto-recibido" class="input-monto-grande" step="any"
+                        oninput="calcularCambio()" onclick="abrirTecladoCobro()">
 
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('4')">4</button>
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('5')">5</button>
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('6')">6</button>
-                        <button type="button" class="btn-num-cobro btn-accion-cobro" onclick="limpiarMontoCobro()"
-                            title="Limpiar">C</button>
+                    <!-- Billetes rápidos + Botón para digitar cantidad -->
+                    <div class="billetes-rapidos" id="botones-billetes">
+                        <!-- Dinámico con sugerencias de billetes y botón de digitar cantidad -->
+                    </div>
 
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('7')">7</button>
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('8')">8</button>
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('9')">9</button>
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('00')">00</button>
+                    <!-- Teclado Numérico Táctil para Efectivo (Desplegable) -->
+                    <div id="teclado-efectivo-cobro" class="teclado-efectivo-cobro oculto">
+                        <div class="grid-teclado-cobro">
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('1')">1</button>
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('2')">2</button>
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('3')">3</button>
+                            <button type="button" class="btn-num-cobro btn-borrar-cobro" onclick="borrarUltimoDigitoCobro()"
+                                title="Borrar dígito">⌫</button>
 
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('.')">.</button>
-                        <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('0')">0</button>
-                        <button type="button" class="btn-num-cobro btn-exacto-cobro" onclick="ponerMontoExactoCobro()"
-                            title="Monto exacto de la orden">Exacto</button>
-                        <button type="button" class="btn-num-cobro btn-listo-cobro" onclick="cerrarTecladoCobro()"
-                            title="Ocultar teclado">✓ Listo</button>
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('4')">4</button>
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('5')">5</button>
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('6')">6</button>
+                            <button type="button" class="btn-num-cobro btn-accion-cobro" onclick="limpiarMontoCobro()"
+                                title="Limpiar">C</button>
+
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('7')">7</button>
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('8')">8</button>
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('9')">9</button>
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('00')">00</button>
+
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('.')">.</button>
+                            <button type="button" class="btn-num-cobro" onclick="teclearDigitoCobro('0')">0</button>
+                            <button type="button" class="btn-num-cobro btn-exacto-cobro" onclick="ponerMontoExactoCobro()"
+                                title="Monto exacto de la orden">Exacto</button>
+                            <button type="button" class="btn-num-cobro btn-listo-cobro" onclick="cerrarTecladoCobro()"
+                                title="Ocultar teclado">✓ Listo</button>
+                        </div>
+                    </div>
+
+                    <div class="fila-cambio">
+                        <span>CAMBIO A ENTREGAR:</span>
+                        <span id="lbl-cambio-cliente" class="cambio-resaltado">$0.00</span>
                     </div>
                 </div>
 
-                <div class="fila-cambio">
-                    <span>CAMBIO A ENTREGAR:</span>
-                    <span id="lbl-cambio-cliente" class="cambio-resaltado">$0.00</span>
+                <div class="modal-acciones">
+                    <button class="btn-cancelar" onclick="cerrarModales()">Cancelar</button>
+                    <button class="btn-modal-confirmar" id="btn-confirmar-venta" onclick="procesarVentaConfirmada()">✓
+                        Confirmar e Imprimir</button>
                 </div>
             </div>
 
+            <!-- CONTENIDO B: APARTADO CON ANTICIPO (PASTELERÍA) -->
+            <div id="seccion-cobro-apartado" class="oculto">
+                <div class="campos-grid-apartado">
+                    <div class="campo-form">
+                        <label>Nombre del Cliente: <span class="requerido">*</span></label>
+                        <input type="text" id="txt-apartado-cliente" class="input-moderno" placeholder="Ej. Sra. María Gómez">
+                    </div>
+                    <div class="campo-form">
+                        <label>Teléfono / WhatsApp: <span class="requerido">*</span></label>
+                        <input type="tel" id="txt-apartado-telefono" class="input-moderno" placeholder="Ej. 55 1234 5678">
+                    </div>
+                    <div class="campo-form campo-full">
+                        <label>Fecha y Hora Prometida de Entrega: <span class="requerido">*</span></label>
+                        <input type="datetime-local" id="txt-apartado-fecha-entrega" class="input-moderno">
+                    </div>
+                    <div class="campo-form campo-full">
+                        <label>Dedicatoria / Decoración / Especificaciones:</label>
+                        <textarea id="txt-apartado-notas" class="input-moderno textarea-apartado" rows="2" placeholder="Ej. Dedicatoria: ¡Feliz Cumpleaños Camila! / Betún de merengue blanco con fresas"></textarea>
+                    </div>
+                </div>
+
+                <!-- Monto de Anticipo -->
+                <div class="caja-calculo-apartado">
+                    <div class="cabecera-calculo-anticipo">
+                        <label>Monto de Anticipo a Dejar Hoy ($):</label>
+                        <div class="chips-anticipo-sugerido">
+                            <button type="button" class="chip-anticipo" onclick="fijarPorcentajeAnticipo(0.5)">50% ($<span id="txt-chip-50">0</span>)</button>
+                            <button type="button" class="chip-anticipo" onclick="fijarPorcentajeAnticipo(0.3)">30% ($<span id="txt-chip-30">0</span>)</button>
+                            <button type="button" class="chip-anticipo" onclick="fijarPorcentajeAnticipo(1.0)">100% Total</button>
+                        </div>
+                    </div>
+                    <input type="number" id="txt-apartado-monto-anticipo" class="input-monto-grande" step="any" oninput="calcularSaldoApartado()">
+
+                    <!-- Desglose en Tiempo Real -->
+                    <div class="fila-desglose-apartado">
+                        <div>Total: <strong id="lbl-apartado-total">$0.00</strong></div>
+                        <div>Anticipo Hoy: <strong id="lbl-apartado-anticipo" class="texto-verde">$0.00</strong></div>
+                        <div class="resaltado-saldo-restante">Saldo al Recoger: <strong id="lbl-apartado-saldo" class="texto-dorado">$0.00</strong></div>
+                    </div>
+                </div>
+
+                <!-- Método de Pago para el Anticipo -->
+                <div class="metodos-pago-grid">
+                    <button type="button" class="btn-metodo-pago activo" id="btn-apartado-efectivo" onclick="seleccionarMetodoPagoApartado('EFECTIVO')">💵 Efectivo</button>
+                    <button type="button" class="btn-metodo-pago" id="btn-apartado-tarjeta" onclick="seleccionarMetodoPagoApartado('TARJETA')">💳 Tarjeta</button>
+                    <button type="button" class="btn-metodo-pago" id="btn-apartado-transf" onclick="seleccionarMetodoPagoApartado('TRANSFERENCIA')">📱 Transferencia</button>
+                </div>
+
+                <div id="seccion-efectivo-apartado" class="seccion-efectivo">
+                    <label>Efectivo Recibido para el Anticipo:</label>
+                    <input type="number" id="txt-apartado-recibido" class="input-moderno" step="any" oninput="calcularCambioApartado()">
+                    <div class="fila-cambio">
+                        <span>CAMBIO AL CLIENTE:</span>
+                        <span id="lbl-apartado-cambio" class="cambio-resaltado">$0.00</span>
+                    </div>
+                </div>
+
+                <div class="modal-acciones">
+                    <button class="btn-cancelar" onclick="cerrarModales()">Cancelar</button>
+                    <button class="btn-modal-confirmar btn-confirmar-apartado" id="btn-confirmar-apartado" onclick="guardarApartadoConAnticipo()">🎂 Confirmar Apartado e Imprimir Boleto</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Liquidación / Abono de Pedido (Al recoger pastel) -->
+    <div id="modal-liquidar-pedido" class="modal-fondo oculto">
+        <div class="modal-tarjeta modal-cobro-tamano">
+            <div class="modal-cobro-cabecera">
+                <div>
+                    <h2 id="titulo-liquidar-pedido">Cobrar Saldo de Pedido</h2>
+                    <p id="subtitulo-liquidar-cliente" class="subtitulo-modal-apartado">Cliente: --</p>
+                </div>
+                <button class="btn-cerrar-x" onclick="cerrarModales()">✕</button>
+            </div>
+
+            <!-- Resumen Financiero del Pedido -->
+            <div class="resumen-liquidar-caja">
+                <div class="fila-resumen-liquidar">
+                    <span>Total del Pedido:</span>
+                    <strong id="lbl-liq-total">$0.00</strong>
+                </div>
+                <div class="fila-resumen-liquidar">
+                    <span>Anticipo ya pagado:</span>
+                    <span id="lbl-liq-anticipo" class="texto-verde">$0.00</span>
+                </div>
+                <div class="fila-resumen-liquidar saldo-destacado">
+                    <span>SALDO PENDIENTE ACTUAL:</span>
+                    <strong id="lbl-liq-saldo" class="texto-dorado">$0.00</strong>
+                </div>
+            </div>
+
+            <!-- Método de Pago para la Liquidación -->
+            <div class="metodos-pago-grid">
+                <button type="button" class="btn-metodo-pago activo" id="btn-liq-pago-efectivo" onclick="seleccionarMetodoPagoLiquidacion('EFECTIVO')">💵 Efectivo</button>
+                <button type="button" class="btn-metodo-pago" id="btn-liq-pago-tarjeta" onclick="seleccionarMetodoPagoLiquidacion('TARJETA')">💳 Tarjeta</button>
+                <button type="button" class="btn-metodo-pago" id="btn-liq-pago-transf" onclick="seleccionarMetodoPagoLiquidacion('TRANSFERENCIA')">📱 Transferencia</button>
+            </div>
+
+            <div class="campo-form">
+                <label>Monto a Cobrar / Abonar ($):</label>
+                <input type="number" id="txt-liq-monto-cobrar" class="input-monto-grande" step="any" oninput="calcularCambioLiquidacion()">
+            </div>
+
+            <div id="seccion-liq-efectivo" class="seccion-efectivo">
+                <label>Efectivo Recibido:</label>
+                <input type="number" id="txt-liq-recibido" class="input-moderno" step="any" oninput="calcularCambioLiquidacion()">
+                <div class="fila-cambio">
+                    <span>CAMBIO AL CLIENTE:</span>
+                    <span id="lbl-liq-cambio" class="cambio-resaltado">$0.00</span>
+                </div>
+            </div>
+
+            <div class="campo-check-entrega">
+                <label class="label-check-entrega">
+                    <input type="checkbox" id="chk-liq-marcar-entregado" checked>
+                    <span>📦 Entregar producto al cliente en este momento</span>
+                </label>
+            </div>
+
             <div class="modal-acciones">
-                <button class="btn-cancelar" onclick="cerrarModales()">Cancelar</button>
-                <button class="btn-modal-confirmar" id="btn-confirmar-venta" onclick="procesarVentaConfirmada()">✓
-                    Confirmar e Imprimir</button>
+                <button type="button" class="btn-cancelar" onclick="cerrarModales()">Cancelar</button>
+                <button type="button" class="btn-modal-confirmar" id="btn-confirmar-liquidacion" onclick="confirmarLiquidacionPedido()">✓ Cobrar e Imprimir Ticket</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Detalle y Seguimiento de Pedido -->
+    <div id="modal-detalle-pedido" class="modal-fondo oculto">
+        <div class="modal-tarjeta modal-detalle-tamano">
+            <div class="modal-cobro-cabecera">
+                <div>
+                    <h2 id="det-pedido-folio">Pedido #PED-0</h2>
+                    <span id="det-pedido-badge-estado" class="badge-estado-pedido">PENDIENTE</span>
+                </div>
+                <button class="btn-cerrar-x" onclick="cerrarModales()">✕</button>
+            </div>
+
+            <div class="contenido-detalle-pedido-scroll">
+                <div class="bloque-info-cliente">
+                    <div class="dato-cliente"><strong>Cliente:</strong> <span id="det-cliente-nombre">--</span></div>
+                    <div class="dato-cliente"><strong>Teléfono:</strong> <span id="det-cliente-telefono">--</span></div>
+                    <div class="dato-cliente"><strong>Fecha de Entrega:</strong> <span id="det-fecha-entrega" class="texto-dorado">--</span></div>
+                    <div class="dato-cliente"><strong>Registrado por:</strong> <span id="det-cajero-nombre">--</span> (<span id="det-fecha-creacion">--</span>)</div>
+                </div>
+
+                <div class="bloque-dedicatoria-notas" id="det-contenedor-notas">
+                    <strong>Dedicatoria / Notas:</strong>
+                    <p id="det-texto-notas" class="texto-dedicatoria-cita">--</p>
+                </div>
+
+                <h3>Productos Encargados</h3>
+                <div class="tabla-detalles-pedido-contenedor">
+                    <table class="tabla-admin">
+                        <thead>
+                            <tr>
+                                <th>Cant</th>
+                                <th>Descripción</th>
+                                <th>P. Unit</th>
+                                <th>Subtotal</th>
+                            </tr>
+                        </thead>
+                        <tbody id="det-tabla-items-body"></tbody>
+                    </table>
+                </div>
+
+                <h3>Historial de Pagos</h3>
+                <div class="tabla-detalles-pedido-contenedor">
+                    <table class="tabla-admin">
+                        <thead>
+                            <tr>
+                                <th>Fecha</th>
+                                <th>Tipo</th>
+                                <th>Método</th>
+                                <th>Atendió</th>
+                                <th>Monto</th>
+                            </tr>
+                        </thead>
+                        <tbody id="det-tabla-pagos-body"></tbody>
+                    </table>
+                </div>
+
+                <div class="resumen-totales-detalle">
+                    <div>Total: <strong id="det-total-monto">$0.00</strong></div>
+                    <div>Anticipo Acumulado: <strong id="det-anticipo-monto" class="texto-verde">$0.00</strong></div>
+                    <div class="saldo-destacado-detalle">Saldo Pendiente: <strong id="det-saldo-monto" class="texto-dorado">$0.00</strong></div>
+                </div>
+            </div>
+
+            <div class="modal-acciones-detalle" id="det-acciones-pedido">
+                <!-- Botones contextuales: Cobrar Saldo, Marcar Listo, Marcar Entregado, Reimprimir Ticket -->
             </div>
         </div>
     </div>
@@ -1071,7 +1334,7 @@
             <div class="campo-form">
                 <label>Motivo o Concepto:</label>
                 <input type="text" id="txt-gasto-motivo" class="input-moderno"
-                    placeholder="Ej. Carbón, Bolsas, Gasolina"
+                    placeholder="Ej. Cajas de pastel, Fresas, Crema batida, Huevos, Harina..."
                     onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('txt-gasto-monto')?.focus();}">
             </div>
             <div class="campo-form">
@@ -1201,38 +1464,40 @@
     <!-- Modal Modificadores / Notas Rápidas por Producto en Carrito (RF-05) -->
     <div id="modal-modificadores-producto" class="modal-fondo oculto">
         <div class="modal-tarjeta">
-            <h2>🍗 Opciones y Modificadores</h2>
+            <h2>🎂 Opciones y Modificadores</h2>
             <p id="modal-modificadores-subtitulo"
                 style="color:var(--color-dorado); font-weight:600; margin-bottom:12px;">Producto</p>
             <input type="hidden" id="modal-modificadores-prod-id" value="">
 
-            <label style="font-size:13px; color:var(--color-texto-apagado); margin-bottom:6px; display:block;">Opciones
-                rápidas de rosticería:</label>
+            <label style="font-size:13px; color:var(--texto-secundario); margin-bottom:6px; display:block;">Opciones
+                rápidas de pastelería:</label>
             <div class="grid-chips-modificadores">
-                <button type="button" class="chip-modificador" onclick="alternarChipModificador(this, 'Bien dorado')">🍗
-                    Bien dorado</button>
                 <button type="button" class="chip-modificador"
-                    onclick="alternarChipModificador(this, 'Término medio')">🍗 Término medio</button>
+                    onclick="alternarChipModificador(this, 'Para regalo / Caja especial')">🎁 Para regalo</button>
                 <button type="button" class="chip-modificador"
-                    onclick="alternarChipModificador(this, 'Salsa verde aparte')">🥣 Salsa verde aparte</button>
+                    onclick="alternarChipModificador(this, 'Con velita de cumpleaños')">🕯️ Con velita</button>
                 <button type="button" class="chip-modificador"
-                    onclick="alternarChipModificador(this, 'Salsa roja aparte')">🥣 Salsa roja aparte</button>
-                <button type="button" class="chip-modificador" onclick="alternarChipModificador(this, 'Sin cebolla')">🧅
-                    Sin cebolla</button>
+                    onclick="alternarChipModificador(this, 'Con dedicatoria')">✍️ Con dedicatoria</button>
                 <button type="button" class="chip-modificador"
-                    onclick="alternarChipModificador(this, 'Pechuga y ala')">🍗 Pechuga y ala</button>
+                    onclick="alternarChipModificador(this, 'Bien refrigerado')">❄️ Bien refrigerado</button>
                 <button type="button" class="chip-modificador"
-                    onclick="alternarChipModificador(this, 'Pierna y muslo')">🍗 Pierna y muslo</button>
-                <button type="button" class="chip-modificador" onclick="alternarChipModificador(this, 'Para llevar')">🥡
-                    Para llevar</button>
+                    onclick="alternarChipModificador(this, 'Para llevar')">🥡 Para llevar</button>
                 <button type="button" class="chip-modificador"
-                    onclick="alternarChipModificador(this, 'Para comer aquí')">🍽️ Para comer aquí</button>
+                    onclick="alternarChipModificador(this, 'Para consumir aquí')">🍽️ Para consumir aquí</button>
+                <button type="button" class="chip-modificador"
+                    onclick="alternarChipModificador(this, 'Incluir cubiertos')">🍴 Incluir cubiertos</button>
+                <button type="button" class="chip-modificador"
+                    onclick="alternarChipModificador(this, 'Fruta extra')">🍓 Fruta extra</button>
+                <button type="button" class="chip-modificador"
+                    onclick="alternarChipModificador(this, 'Chocolate extra')">🍫 Chocolate extra</button>
+                <button type="button" class="chip-modificador"
+                    onclick="alternarChipModificador(this, 'Leche deslactosada')">🥛 Leche deslactosada</button>
             </div>
 
             <div class="campo-form" style="margin-top:14px;">
-                <label>Notas adicionales o especificaciones:</label>
+                <label>Notas adicionales o dedicatoria:</label>
                 <input type="text" id="modal-modificadores-texto" class="input-moderno"
-                    placeholder="Ej. Doble bolsa, bien caliente, salsa extra...">
+                    placeholder="Ej. Dedicatoria: '¡Feliz Cumpleaños!', velita rosa, rebanar...">
             </div>
 
             <div class="modal-acciones">
@@ -1252,7 +1517,7 @@
             <div class="campo-form">
                 <label>Motivo:</label>
                 <input type="text" id="modal-editar-gasto-motivo" class="input-moderno"
-                    placeholder="Ej. Compra de gas o verduras">
+                    placeholder="Ej. Compra de frutas frescas o empaques">
             </div>
             <div class="campo-form">
                 <label>Monto ($):</label>
@@ -1301,7 +1566,7 @@
             <div class="campo-form">
                 <label>Motivo de la anulación:</label>
                 <input type="text" id="modal-anular-venta-motivo" class="input-moderno"
-                    placeholder="Ej. Error de captura, cliente canceló...">
+                    placeholder="Ej. Error de captura, cliente cambió de pastel...">
             </div>
             <div class="modal-acciones">
                 <button type="button" class="btn-cancelar" onclick="cerrarModales()">Volver</button>

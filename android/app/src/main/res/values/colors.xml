@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="color_fondo">#111827</color>
-    <color name="color_superficie">#1F2937</color>
-    <color name="color_primario">#F59E0B</color>
-    <color name="color_acento">#EF4444</color>
+    <color name="color_fondo">#140D13</color>
+    <color name="color_superficie">#1E131C</color>
+    <color name="color_primario">#E11D48</color>
+    <color name="color_acento">#F43F5E</color>
 </resources>

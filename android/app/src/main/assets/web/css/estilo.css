@@ -1,38 +1,39 @@
-/* Estilos Globales — Sistema POS Rosticería */
-/* Paleta de Colores Artesanal de Rosticería: Carbón, Leña, Fuego, Dorado y Brasas */
+/* Estilos Globales — Sistema POS Pastelería & Repostería */
+/* Paleta de Colores Gourmet: Dark Velvet Ganache, Frambuesa, Caramelo Horneado y Crema Chantilly */
 :root {
-    --bg-oscuro: #130f0c;          /* Carbón profundo / Horno de rosticería */
-    --bg-tarjeta: #1c1512;         /* Madera tostada / Piedra refractaria */
-    --bg-superficie: #261c17;      /* Superficie asador cálido */
-    --bg-borde: #3d2c23;           /* Borde dorado tostado / Bronce rústico */
-    --bg-borde-brillo: rgba(245, 158, 11, 0.28);
-    --bg-hover: #33261f;
+    --bg-oscuro: #140d13;          /* Cacao profundo aterciopelado / Horno repostero */
+    --bg-tarjeta: #1e131c;         /* Trufa de chocolate / Superficie cálida */
+    --bg-superficie: #281926;      /* Relieve repostero cálido */
+    --bg-borde: #3f253a;           /* Borde ciruela suave / Cobre pastelero */
+    --bg-borde-brillo: rgba(225, 29, 72, 0.28);
+    --bg-hover: #352032;
 
-    --texto-principal: #fff8f0;    /* Blanco crema cálido */
-    --texto-secundario: #fed7aa;   /* Piel de pollo dorada / Melocotón cálido */
-    --texto-apagado: #a89385;      /* Ceniza cálida */
+    --texto-principal: #fff7fa;    /* Blanco crema Chantilly */
+    --texto-secundario: #fbcfe8;   /* Glaseado de fresa pastel / Macaron rosa */
+    --texto-apagado: #a7889e;      /* Polvo de vainilla y lavanda */
 
-    /* Dorado Crujiente, Adobo y Fuego */
-    --color-primario: #f59e0b;       /* Dorado pollo rostizado */
-    --color-primario-hover: #d97706; /* Ámbar miel / Caramelo */
-    --color-dorado: #fbbf24;         /* Resplandor dorado de mostrador */
-    --color-fuego: #ea580c;          /* Naranja fuego de leña / Adobo */
-    --color-fuego-hover: #c2410c;
-    --color-brasa: #dc2626;          /* Rojo brasa al carbón */
-    --color-asado: #7c2d12;          /* Tostado profundo */
+    /* Acentos Gourmet de Pastelería */
+    --color-primario: #e11d48;       /* Frambuesa silvestre gourmet */
+    --color-primario-hover: #be123c; /* Frambuesa intensa */
+    --color-dorado: #f59e0b;         /* Caramelo horneado / Dulce de leche */
+    --color-dorado-hover: #d97706;
+    --color-fuego: #f43f5e;          /* Fresa brillante / Red velvet */
+    --color-fuego-hover: #e11d48;
+    --color-brasa: #e11d48;          /* Cereza confitada */
+    --color-asado: #4a1525;          /* Chocolate oscuro profundo */
 
-    /* Acentos Funcionales de Rosticería */
-    --color-verde: #16a34a;          /* Cilantro fresco / Salsa verde */
-    --color-verde-hover: #15803d;
-    --color-rojo: #ef4444;           /* Salsa roja asada / Alerta */
-    --color-rojo-hover: #dc2626;
-    --color-azul: #d97706;           /* Ámbar cálido para enlaces / chips */
+    /* Acentos Funcionales de Pastelería */
+    --color-verde: #10b981;          /* Menta fresca / Pistache para confirmación y turnos */
+    --color-verde-hover: #059669;
+    --color-rojo: #f43f5e;           /* Fresa silvestre / Alerta */
+    --color-rojo-hover: #e11d48;
+    --color-azul: #ec4899;           /* Rosa dulce para enlaces / chips */
 
     --radio-borde: 14px;
-    --sombra-suave: 0 4px 10px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(245, 158, 11, 0.06);
-    --sombra-elevada: 0 14px 28px rgba(0, 0, 0, 0.65), 0 0 18px rgba(234, 88, 12, 0.18);
+    --sombra-suave: 0 4px 10px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(225, 29, 72, 0.08);
+    --sombra-elevada: 0 14px 28px rgba(0, 0, 0, 0.65), 0 0 18px rgba(225, 29, 72, 0.16);
     --glow-dorado: 0 0 16px rgba(245, 158, 11, 0.35);
-    --glow-fuego: 0 0 20px rgba(234, 88, 12, 0.4);
+    --glow-fuego: 0 0 20px rgba(225, 29, 72, 0.35);
 }
 
 * {
@@ -84,8 +85,8 @@ body, html {
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    background: radial-gradient(circle at 45% 45%, #271a13 0%, #130f0c 100%);
-    border-right: 2px solid rgba(245, 158, 11, 0.28);
+    background: radial-gradient(circle at 45% 45%, #291523 0%, #140d13 100%);
+    border-right: 2px solid rgba(225, 29, 72, 0.28);
     padding: 40px;
     text-align: center;
     position: relative;
@@ -97,22 +98,24 @@ body, html {
     position: absolute;
     width: 550px;
     height: 550px;
-    background: radial-gradient(circle, rgba(234, 88, 12, 0.12) 0%, rgba(245, 158, 11, 0.05) 50%, transparent 75%);
+    background: radial-gradient(circle, rgba(225, 29, 72, 0.14) 0%, rgba(245, 158, 11, 0.05) 50%, transparent 75%);
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
     pointer-events: none;
 }
 
-.logo-pollo-contenedor {
+.logo-pollo-contenedor,
+.logo-pasteleria-contenedor {
     position: relative;
     margin-bottom: 20px;
 }
 
-.icono-pollo-gigante {
+.icono-pollo-gigante,
+.icono-pasteleria-gigante {
     font-size: 110px;
     display: block;
-    filter: drop-shadow(0 10px 20px rgba(234, 88, 12, 0.45));
+    filter: drop-shadow(0 10px 22px rgba(225, 29, 72, 0.45));
     animation: respirarLogo 4s ease-in-out infinite alternate;
 }
 
@@ -121,16 +124,18 @@ body, html {
     100% { transform: scale(1.05) translateY(-8px); }
 }
 
-.titulo-polleria {
+.titulo-polleria,
+.titulo-pasteleria {
     font-size: 34px;
     font-weight: 900;
     color: var(--color-dorado);
     letter-spacing: 1.5px;
     margin-bottom: 8px;
-    text-shadow: 0 2px 14px rgba(234, 88, 12, 0.45);
+    text-shadow: 0 2px 14px rgba(225, 29, 72, 0.45);
 }
 
-.lema-polleria {
+.lema-polleria,
+.lema-pasteleria {
     font-size: 18px;
     color: var(--texto-secundario);
     margin-bottom: 24px;
@@ -140,14 +145,14 @@ body, html {
 .placa-sistema {
     display: inline-block;
     padding: 8px 22px;
-    background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(234, 88, 12, 0.15));
+    background: linear-gradient(135deg, rgba(225, 29, 72, 0.18), rgba(245, 158, 11, 0.15));
     border: 1.5px solid var(--color-primario);
     color: var(--color-dorado);
     border-radius: 30px;
     font-size: 13px;
     font-weight: 800;
     letter-spacing: 1px;
-    box-shadow: 0 2px 10px rgba(234, 88, 12, 0.2);
+    box-shadow: 0 2px 10px rgba(225, 29, 72, 0.2);
 }
 
 .ayuda-pin-demo {
@@ -161,7 +166,7 @@ body, html {
 }
 
 .btn-demo-pin {
-    background-color: #261c17;
+    background-color: var(--bg-superficie);
     border: 1px solid var(--color-primario);
     color: var(--color-dorado);
     padding: 8px 16px;
@@ -173,8 +178,8 @@ body, html {
 }
 
 .btn-demo-pin:active {
-    background: linear-gradient(135deg, #f59e0b, #ea580c);
-    color: #1a0e08;
+    background: linear-gradient(135deg, var(--color-primario), var(--color-fuego));
+    color: #ffffff;
     transform: scale(0.95);
 }
 
@@ -186,7 +191,7 @@ body, html {
     justify-content: center;
     align-items: center;
     padding: 24px 30px;
-    background-color: #17110e;
+    background-color: #170e16;
 }
 
 .teclado-panel-caja {
@@ -225,9 +230,9 @@ body, html {
 }
 
 .punto-pin.lleno {
-    background: linear-gradient(135deg, #fbbf24, #ea580c);
-    border-color: var(--color-dorado);
-    box-shadow: 0 0 16px rgba(245, 158, 11, 0.9);
+    background: linear-gradient(135deg, var(--color-dorado), var(--color-primario));
+    border-color: var(--color-primario);
+    box-shadow: 0 0 16px rgba(225, 29, 72, 0.9);
     transform: scale(1.18);
 }
 
@@ -253,10 +258,10 @@ body, html {
 
 .teclado-pin button:active {
     transform: scale(0.92);
-    background: linear-gradient(135deg, #f59e0b, #ea580c);
-    color: #1a0e08;
+    background: linear-gradient(135deg, var(--color-primario), var(--color-fuego));
+    color: #ffffff;
     border-color: var(--color-dorado);
-    box-shadow: 0 0 14px rgba(234, 88, 12, 0.5);
+    box-shadow: 0 0 14px rgba(225, 29, 72, 0.5);
 }
 
 .teclado-pin .btn-accion {
@@ -407,7 +412,7 @@ body, html {
     display: flex;
     align-items: center;
     gap: 7px;
-    background-color: #140f0c;
+    background-color: #140d13;
     padding: 4px 7px;
     border-radius: 10px;
     border: 1px solid var(--bg-borde);
@@ -444,7 +449,7 @@ body, html {
 .btn-nav:hover {
     color: var(--texto-principal);
     background-color: var(--bg-hover);
-    border-color: rgba(245, 158, 11, 0.3);
+    border-color: rgba(225, 29, 72, 0.3);
 }
 
 .btn-nav:active {
@@ -452,10 +457,10 @@ body, html {
 }
 
 .btn-nav.activo {
-    background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%);
-    color: #1a0e08;
-    border-color: #fbbf24;
-    box-shadow: 0 2px 10px rgba(234, 88, 12, 0.45);
+    background: linear-gradient(135deg, var(--color-primario) 0%, #be123c 100%);
+    color: #ffffff;
+    border-color: var(--color-dorado);
+    box-shadow: 0 2px 10px rgba(225, 29, 72, 0.45);
     font-weight: 800;
 }
 
@@ -468,7 +473,7 @@ body, html {
     display: flex;
     align-items: center;
     gap: 8px;
-    background-color: #140f0c;
+    background-color: #140d13;
     padding: 3px 8px;
     border-radius: 8px;
     border: 1px solid var(--bg-borde);
@@ -756,25 +761,25 @@ body, html {
 }
 
 .modal-alerta-aviso-caja {
-    background: rgba(245, 158, 11, 0.12);
-    border: 1px solid #f59e0b;
+    background: rgba(225, 29, 72, 0.12);
+    border: 1px solid var(--color-primario);
     border-radius: 8px;
     padding: 12px 14px;
     font-size: 13px;
-    color: #fde68a;
+    color: var(--texto-secundario);
     line-height: 1.45;
     text-align: left;
 }
 
 .btn-corte-alerta-24h,
 .btn-corte-admin-confirmar {
-    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important;
-    color: #0f172a !important;
+    background: linear-gradient(135deg, var(--color-primario) 0%, #be123c 100%) !important;
+    color: #ffffff !important;
     font-size: 15.5px !important;
     font-weight: 800 !important;
     border: none !important;
     border-radius: 12px !important;
-    box-shadow: 0 4px 14px rgba(245, 158, 11, 0.4) !important;
+    box-shadow: 0 4px 14px rgba(225, 29, 72, 0.4) !important;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -790,7 +795,7 @@ body, html {
 .btn-corte-alerta-24h:active,
 .btn-corte-admin-confirmar:active {
     transform: scale(0.97) !important;
-    box-shadow: 0 2px 6px rgba(245, 158, 11, 0.3) !important;
+    box-shadow: 0 2px 6px rgba(225, 29, 72, 0.3) !important;
 }
 
 .btn-corte-icono {
@@ -966,9 +971,9 @@ body, html {
 .btn-accion-tab-gasto {
     margin-left: auto !important;
     align-self: center !important;
-    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important;
-    color: #1a0e08 !important;
-    border: 2px solid #fde68a !important;
+    background: linear-gradient(135deg, var(--color-primario) 0%, #be123c 100%) !important;
+    color: #ffffff !important;
+    border: 2px solid #fecdd3 !important;
     border-radius: 12px !important;
     padding: 12px 26px !important;
     min-height: 50px !important;
@@ -1169,9 +1174,9 @@ body, html {
     align-items: center;
     justify-content: center;
     gap: 8px;
-    background: linear-gradient(135deg, #2a201b 0%, #1e1510 100%);
-    color: #f59e0b;
-    border: 1.5px solid #d97706;
+    background: linear-gradient(135deg, #2a1827 0%, #1c101a 100%);
+    color: var(--color-primario);
+    border: 1.5px solid var(--color-primario);
     border-radius: 10px;
     padding: 13px 22px;
     font-size: 15px;
@@ -1188,11 +1193,11 @@ body, html {
 }
 
 .btn-corte-banner-gasto:hover {
-    background: rgba(245, 158, 11, 0.18);
-    color: #fbbf24;
-    border-color: #fbbf24;
+    background: rgba(225, 29, 72, 0.18);
+    color: #ffffff;
+    border-color: var(--color-primario-hover);
     transform: translateY(-1px);
-    box-shadow: 0 6px 16px rgba(245, 158, 11, 0.25);
+    box-shadow: 0 6px 16px rgba(225, 29, 72, 0.25);
 }
 
 .btn-corte-banner-gasto:active {
@@ -1204,15 +1209,15 @@ body, html {
     align-items: center;
     justify-content: center;
     gap: 8px;
-    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-    color: #0f172a;
+    background: linear-gradient(135deg, var(--color-primario) 0%, #be123c 100%);
+    color: #ffffff;
     border: none;
     border-radius: 10px;
     padding: 13px 26px;
     font-size: 16px;
     font-weight: 800;
     cursor: pointer;
-    box-shadow: 0 4px 14px rgba(245, 158, 11, 0.4);
+    box-shadow: 0 4px 14px rgba(225, 29, 72, 0.4);
     transition: all 0.2s ease;
     white-space: nowrap;
     min-height: 48px;

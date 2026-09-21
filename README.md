@@ -1,10 +1,10 @@
-# Sistema POS para Rosticería — Documentación Integral y Manual Técnico
+# Sistema POS para Pastelería & Repostería Fina — Documentación Integral y Manual Técnico
 
-**Plataforma Objetivo:** Tablet Android (Samsung Galaxy Tab A7 Lite `SM-T220`, 3 GB RAM, Android 12-14)  
+**Plataforma Objetivo:** Tablet Android (Samsung Galaxy Tab A7 Lite `SM-T220`, 3 GB RAM, Android 12-14) y Navegador Web  
 **Arquitectura:** Híbrida de Ultra-Bajo Consumo — Kotlin Nativo + WebView GPU-Accelerated (HTML5, CSS3, JavaScript ES6 Vanilla)  
-**Persistencia:** SQLite Local Nativo con transacciones ACID  
+**Persistencia:** SQLite Local Nativo con transacciones ACID (`pasteleria_pos.db`)  
 **Idioma:** Interfaz de usuario, código fuente y documentación 100% en español  
-**Alcance:** Catálogo táctil, cobro multimoneda/multimodal, multiusuario con roles, turno y corte de caja ciego, e impresión térmica ESC/POS (Bluetooth / WiFi).
+**Alcance:** Catálogo táctil repostero, modificadores (velitas, dedicatorias, empaques), módulo completo de pedidos con anticipo / apartados y liquidación posterior, cobro multimoneda/multimodal, multiusuario con roles, turno y corte de caja ciego, e impresión térmica ESC/POS (Bluetooth / WiFi).
 
 ---
 

@@ -448,6 +448,26 @@ class InterfazJavascript(
         }
         curVentas.close()
 
+        // Anticipos y liquidaciones de pedidos recibidos durante este turno
+        try {
+            val curPagos = db.rawQuery(
+                "SELECT metodo_pago, SUM(monto) FROM pagos_pedido WHERE turno_id = ? GROUP BY metodo_pago",
+                arrayOf(turnoId.toString())
+            )
+            while (curPagos.moveToNext()) {
+                val mp = curPagos.getString(0)
+                val suma = curPagos.getDouble(1)
+                when (mp) {
+                    "EFECTIVO" -> totalEfectivo += suma
+                    "TARJETA" -> totalTarjeta += suma
+                    "TRANSFERENCIA" -> totalTransferencia += suma
+                }
+            }
+            curPagos.close()
+        } catch (e: Exception) {
+            // Manejo silencioso en caso de tabla vacía
+        }
+
         // Total gastos
         var totalGastos = 0.0
         val curGastos = db.rawQuery(
@@ -840,6 +860,407 @@ class InterfazJavascript(
     }
 
     // ----------------------------------------------------
+    // PEDIDOS CON ANTICIPO Y APARTADOS (PASTELERÍA)
+    // ----------------------------------------------------
+    @JavascriptInterface
+    fun crearPedidoAnticipo(datosJson: String): String {
+        val res = JSONObject()
+        val usuarioId = usuarioActualId ?: return res.put("exito", false).put("mensaje", "Sin sesión activa").toString()
+
+        val db = dbHelper.writableDatabase
+
+        val curTurno = db.rawQuery(
+            "SELECT id FROM turnos WHERE estado = 'ABIERTO' ORDER BY id DESC LIMIT 1",
+            null
+        )
+        if (!curTurno.moveToFirst()) {
+            curTurno.close()
+            return res.put("exito", false).put("mensaje", "Se requiere un turno de caja abierto para registrar pedidos y apartados.").toString()
+        }
+        val turnoId = curTurno.getLong(0)
+        curTurno.close()
+
+        val json = JSONObject(datosJson)
+        val clienteNombre = json.optString("clienteNombre", "").trim()
+        val clienteTelefono = json.optString("clienteTelefono", "").trim()
+        val fechaEntrega = json.optString("fechaEntrega", "").trim()
+        val notas = json.optString("notas", "").trim()
+        val total = json.getDouble("total")
+        val montoAnticipo = json.optDouble("montoAnticipo", 0.0)
+        val metodoPagoAnticipo = json.optString("metodoPagoAnticipo", "EFECTIVO")
+        val items = json.getJSONArray("items")
+
+        if (clienteNombre.isEmpty()) {
+            return res.put("exito", false).put("mensaje", "El nombre del cliente es obligatorio para registrar el encargo.").toString()
+        }
+        if (fechaEntrega.isEmpty()) {
+            return res.put("exito", false).put("mensaje", "La fecha y hora de entrega son obligatorias.").toString()
+        }
+        if (items.length() == 0) {
+            return res.put("exito", false).put("mensaje", "El pedido no contiene ningún producto.").toString()
+        }
+
+        val saldoPendiente = (total - montoAnticipo).coerceAtLeast(0.0)
+        val estadoInicial = if (saldoPendiente <= 0.01) "LIQUIDADO" else "PENDIENTE"
+
+        db.beginTransaction()
+        try {
+            var folio = 101L
+            val curFolio = db.rawQuery("SELECT MAX(folio) FROM pedidos", null)
+            if (curFolio.moveToFirst() && !curFolio.isNull(0)) {
+                folio = curFolio.getLong(0) + 1
+            }
+            curFolio.close()
+
+            val fechaCreacion = formatoFecha.format(Date())
+
+            val cvPed = ContentValues().apply {
+                put("folio", folio)
+                put("cliente_nombre", clienteNombre)
+                put("cliente_telefono", clienteTelefono)
+                put("fecha_creacion", fechaCreacion)
+                put("fecha_entrega", fechaEntrega)
+                put("notas", notas)
+                put("total", total)
+                put("anticipo_acumulado", montoAnticipo)
+                put("saldo_pendiente", saldoPendiente)
+                put("estado", estadoInicial)
+                put("usuario_id", usuarioId)
+                put("turno_creacion_id", turnoId)
+                put("ticket_impreso", 0)
+            }
+            val pedidoId = db.insert("pedidos", null, cvPed)
+
+            for (i in 0 until items.length()) {
+                val itm = items.getJSONObject(i)
+                val cvDet = ContentValues().apply {
+                    put("pedido_id", pedidoId)
+                    put("producto_id", itm.getLong("productoId"))
+                    put("nombre_producto", itm.getString("nombre"))
+                    put("cantidad", itm.getInt("cantidad"))
+                    put("precio_unitario", itm.getDouble("precioUnitario"))
+                    put("subtotal", itm.getDouble("subtotal"))
+                    put("notas", itm.optString("notas", ""))
+                }
+                db.insert("detalles_pedido", null, cvDet)
+            }
+
+            if (montoAnticipo > 0.0) {
+                val cvPago = ContentValues().apply {
+                    put("pedido_id", pedidoId)
+                    put("turno_id", turnoId)
+                    put("usuario_id", usuarioId)
+                    put("fecha", fechaCreacion)
+                    put("monto", montoAnticipo)
+                    put("metodo_pago", metodoPagoAnticipo)
+                    put("tipo_pago", "ANTICIPO")
+                    put("notas", "Anticipo inicial")
+                }
+                db.insert("pagos_pedido", null, cvPago)
+            }
+
+            db.setTransactionSuccessful()
+            res.put("exito", true)
+            res.put("pedidoId", pedidoId)
+            res.put("folio", folio)
+            res.put("saldoPendiente", saldoPendiente)
+
+            val resImpr = ejecutarImpresionPedidoConResultado(pedidoId)
+            res.put("impreso", resImpr.exito)
+            res.put("mensajeImpresion", resImpr.mensaje)
+            res.put("mensaje", "Apartado registrado exitosamente con folio #PED-$folio. Saldo pendiente: $%.2f".format(saldoPendiente))
+        } catch (e: Exception) {
+            e.printStackTrace()
+            res.put("exito", false)
+            res.put("mensaje", "Error al crear pedido: ${e.message}")
+        } finally {
+            db.endTransaction()
+        }
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun obtenerPedidos(filtroEstado: String, busqueda: String): String {
+        val lista = JSONArray()
+        val db = dbHelper.readableDatabase
+        val queryBase = StringBuilder("""
+            SELECT p.id, p.folio, p.cliente_nombre, p.cliente_telefono, p.fecha_creacion,
+                   p.fecha_entrega, p.notas, p.total, p.anticipo_acumulado, p.saldo_pendiente,
+                   p.estado, u.nombre as cajero,
+                   (SELECT COUNT(*) FROM detalles_pedido WHERE pedido_id = p.id) as cant_items,
+                   (SELECT GROUP_CONCAT(cantidad || 'x ' || nombre_producto, ', ') FROM detalles_pedido WHERE pedido_id = p.id) as resumen_items
+            FROM pedidos p
+            JOIN usuarios u ON p.usuario_id = u.id
+            WHERE 1=1
+        """.trimIndent())
+
+        val args = mutableListOf<String>()
+
+        when (filtroEstado.uppercase()) {
+            "HOY" -> {
+                queryBase.append(" AND date(p.fecha_entrega) = date('now', 'localtime')")
+            }
+            "PENDIENTES" -> {
+                queryBase.append(" AND p.saldo_pendiente > 0.01 AND p.estado != 'CANCELADO'")
+            }
+            "LISTOS" -> {
+                queryBase.append(" AND p.estado = 'LISTO'")
+            }
+            "ENTREGADOS" -> {
+                queryBase.append(" AND p.estado = 'ENTREGADO'")
+            }
+            "CANCELADOS" -> {
+                queryBase.append(" AND p.estado = 'CANCELADO'")
+            }
+            "LIQUIDADOS" -> {
+                queryBase.append(" AND p.estado = 'LIQUIDADO'")
+            }
+        }
+
+        if (busqueda.isNotBlank()) {
+            val term = "%${busqueda.trim()}%"
+            queryBase.append(" AND (p.cliente_nombre LIKE ? OR p.cliente_telefono LIKE ? OR CAST(p.folio AS TEXT) LIKE ? OR p.notas LIKE ?)")
+            args.add(term)
+            args.add(term)
+            args.add(term)
+            args.add(term)
+        }
+
+        queryBase.append(" ORDER BY p.fecha_entrega ASC, p.id DESC")
+
+        val cursor = db.rawQuery(queryBase.toString(), if (args.isEmpty()) null else args.toTypedArray())
+        while (cursor.moveToNext()) {
+            val obj = JSONObject().apply {
+                put("id", cursor.getLong(0))
+                put("folio", cursor.getLong(1))
+                put("clienteNombre", cursor.getString(2))
+                put("clienteTelefono", cursor.getString(3) ?: "")
+                put("fechaCreacion", cursor.getString(4))
+                put("fechaEntrega", cursor.getString(5))
+                put("notas", cursor.getString(6) ?: "")
+                put("total", cursor.getDouble(7))
+                put("anticipoAcumulado", cursor.getDouble(8))
+                put("saldoPendiente", cursor.getDouble(9))
+                put("estado", cursor.getString(10))
+                put("cajero", cursor.getString(11))
+                put("cantItems", cursor.getInt(12))
+                put("resumenItems", cursor.getString(13) ?: "")
+            }
+            lista.put(obj)
+        }
+        cursor.close()
+        return lista.toString()
+    }
+
+    @JavascriptInterface
+    fun obtenerDetallePedido(pedidoId: Long): String {
+        val res = JSONObject()
+        val db = dbHelper.readableDatabase
+        val curP = db.rawQuery("""
+            SELECT p.id, p.folio, p.cliente_nombre, p.cliente_telefono, p.fecha_creacion,
+                   p.fecha_entrega, p.notas, p.total, p.anticipo_acumulado, p.saldo_pendiente,
+                   p.estado, u.nombre as cajero, p.fecha_entrega_real, p.ticket_impreso
+            FROM pedidos p
+            JOIN usuarios u ON p.usuario_id = u.id
+            WHERE p.id = ?
+        """.trimIndent(), arrayOf(pedidoId.toString()))
+
+        if (!curP.moveToFirst()) {
+            curP.close()
+            return res.put("exito", false).put("mensaje", "Pedido no encontrado").toString()
+        }
+
+        val objPedido = JSONObject().apply {
+            put("id", curP.getLong(0))
+            put("folio", curP.getLong(1))
+            put("clienteNombre", curP.getString(2))
+            put("clienteTelefono", curP.getString(3) ?: "")
+            put("fechaCreacion", curP.getString(4))
+            put("fechaEntrega", curP.getString(5))
+            put("notas", curP.getString(6) ?: "")
+            put("total", curP.getDouble(7))
+            put("anticipoAcumulado", curP.getDouble(8))
+            put("saldoPendiente", curP.getDouble(9))
+            put("estado", curP.getString(10))
+            put("cajero", curP.getString(11))
+            put("fechaEntregaReal", curP.getString(12) ?: "")
+            put("ticketImpreso", curP.getInt(13) == 1)
+        }
+        curP.close()
+
+        val arrItems = JSONArray()
+        val curDet = db.rawQuery("""
+            SELECT nombre_producto, cantidad, precio_unitario, subtotal, notas
+            FROM detalles_pedido
+            WHERE pedido_id = ?
+            ORDER BY id ASC
+        """.trimIndent(), arrayOf(pedidoId.toString()))
+        while (curDet.moveToNext()) {
+            arrItems.put(JSONObject().apply {
+                put("nombre", curDet.getString(0))
+                put("cantidad", curDet.getInt(1))
+                put("precioUnitario", curDet.getDouble(2))
+                put("subtotal", curDet.getDouble(3))
+                put("notas", curDet.getString(4) ?: "")
+            })
+        }
+        curDet.close()
+        objPedido.put("items", arrItems)
+
+        val arrPagos = JSONArray()
+        val curPagos = db.rawQuery("""
+            SELECT pg.id, pg.fecha, pg.monto, pg.metodo_pago, pg.tipo_pago, pg.notas, u.nombre as cajero
+            FROM pagos_pedido pg
+            JOIN usuarios u ON pg.usuario_id = u.id
+            WHERE pg.pedido_id = ?
+            ORDER BY pg.id ASC
+        """.trimIndent(), arrayOf(pedidoId.toString()))
+        while (curPagos.moveToNext()) {
+            arrPagos.put(JSONObject().apply {
+                put("id", curPagos.getLong(0))
+                put("fecha", curPagos.getString(1))
+                put("monto", curPagos.getDouble(2))
+                put("metodoPago", curPagos.getString(3))
+                put("tipoPago", curPagos.getString(4))
+                put("notas", curPagos.getString(5) ?: "")
+                put("cajero", curPagos.getString(6))
+            })
+        }
+        curPagos.close()
+        objPedido.put("pagos", arrPagos)
+
+        res.put("exito", true)
+        res.put("pedido", objPedido)
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun liquidarPedido(datosJson: String): String {
+        val res = JSONObject()
+        val usuarioId = usuarioActualId ?: return res.put("exito", false).put("mensaje", "Sin sesión activa").toString()
+
+        val db = dbHelper.writableDatabase
+        val curTurno = db.rawQuery(
+            "SELECT id FROM turnos WHERE estado = 'ABIERTO' ORDER BY id DESC LIMIT 1",
+            null
+        )
+        if (!curTurno.moveToFirst()) {
+            curTurno.close()
+            return res.put("exito", false).put("mensaje", "Se requiere un turno de caja abierto para registrar pagos.").toString()
+        }
+        val turnoId = curTurno.getLong(0)
+        curTurno.close()
+
+        val json = JSONObject(datosJson)
+        val pedidoId = json.getLong("pedidoId")
+        val monto = json.getDouble("monto")
+        val metodoPago = json.optString("metodoPago", "EFECTIVO")
+        val marcarEntregado = json.optBoolean("marcarEntregado", true)
+        val notas = json.optString("notas", "Liquidación de pedido").trim()
+
+        if (monto <= 0.0) {
+            return res.put("exito", false).put("mensaje", "El monto a cobrar debe ser mayor a 0.").toString()
+        }
+
+        db.beginTransaction()
+        try {
+            val curP = db.rawQuery("SELECT folio, total, anticipo_acumulado, saldo_pendiente, cliente_nombre FROM pedidos WHERE id = ?", arrayOf(pedidoId.toString()))
+            if (!curP.moveToFirst()) {
+                curP.close()
+                return res.put("exito", false).put("mensaje", "Pedido no encontrado.").toString()
+            }
+            val folio = curP.getLong(0)
+            val total = curP.getDouble(1)
+            val anticipoActual = curP.getDouble(2)
+            val clienteNombre = curP.getString(4)
+            curP.close()
+
+            val nuevoAnticipo = anticipoActual + monto
+            val nuevoSaldo = (total - nuevoAnticipo).coerceAtLeast(0.0)
+            val fechaPago = formatoFecha.format(Date())
+
+            val tipoPago = if (nuevoSaldo <= 0.01) "LIQUIDACION" else "ABONO"
+            val nuevoEstado = when {
+                nuevoSaldo <= 0.01 && marcarEntregado -> "ENTREGADO"
+                nuevoSaldo <= 0.01 -> "LIQUIDADO"
+                else -> "PENDIENTE"
+            }
+
+            val cvPago = ContentValues().apply {
+                put("pedido_id", pedidoId)
+                put("turno_id", turnoId)
+                put("usuario_id", usuarioId)
+                put("fecha", fechaPago)
+                put("monto", monto)
+                put("metodo_pago", metodoPago)
+                put("tipo_pago", tipoPago)
+                put("notas", notas)
+            }
+            val pagoId = db.insert("pagos_pedido", null, cvPago)
+
+            val cvPed = ContentValues().apply {
+                put("anticipo_acumulado", nuevoAnticipo)
+                put("saldo_pendiente", nuevoSaldo)
+                put("estado", nuevoEstado)
+                if (nuevoEstado == "ENTREGADO") {
+                    put("fecha_entrega_real", fechaPago)
+                }
+            }
+            db.update("pedidos", cvPed, "id = ?", arrayOf(pedidoId.toString()))
+
+            db.setTransactionSuccessful()
+
+            res.put("exito", true)
+            res.put("pedidoId", pedidoId)
+            res.put("pagoId", pagoId)
+            res.put("saldoPendiente", nuevoSaldo)
+            res.put("estado", nuevoEstado)
+
+            val resImpr = ejecutarImpresionLiquidacionConResultado(pedidoId, pagoId)
+            res.put("impreso", resImpr.exito)
+            res.put("mensajeImpresion", resImpr.mensaje)
+            res.put("mensaje", if (nuevoSaldo <= 0.01) "Pedido #PED-$folio liquidado con éxito." else "Abono de $%.2f aplicado. Saldo restante: $%.2f".format(monto, nuevoSaldo))
+        } catch (e: Exception) {
+            e.printStackTrace()
+            res.put("exito", false)
+            res.put("mensaje", "Error al procesar pago: ${e.message}")
+        } finally {
+            db.endTransaction()
+        }
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun cambiarEstadoPedido(pedidoId: Long, nuevoEstado: String): String {
+        val res = JSONObject()
+        val db = dbHelper.writableDatabase
+        try {
+            val cv = ContentValues().apply {
+                put("estado", nuevoEstado)
+                if (nuevoEstado == "ENTREGADO") {
+                    put("fecha_entrega_real", formatoFecha.format(Date()))
+                }
+            }
+            val filas = db.update("pedidos", cv, "id = ?", arrayOf(pedidoId.toString()))
+            res.put("exito", filas > 0)
+            res.put("mensaje", if (filas > 0) "Estado actualizado a $nuevoEstado." else "No se encontró el pedido.")
+        } catch (e: Exception) {
+            res.put("exito", false).put("mensaje", "Error al cambiar estado: ${e.message}")
+        }
+        return res.toString()
+    }
+
+    @JavascriptInterface
+    fun reimprimirTicketPedido(pedidoId: Long): String {
+        val res = JSONObject()
+        val resImpr = ejecutarImpresionPedidoConResultado(pedidoId)
+        res.put("exito", resImpr.exito)
+        res.put("mensaje", resImpr.mensaje)
+        res.put("sinPapel", resImpr.sinPapel)
+        return res.toString()
+    }
+
+    // ----------------------------------------------------
     // GASTOS (RF-18, RF-20)
     // ----------------------------------------------------
     @JavascriptInterface
@@ -1015,6 +1436,36 @@ class InterfazJavascript(
         }
         curVentas.close()
 
+        // Anticipos y liquidaciones de pedidos en este turno
+        var pEf = 0.0
+        var pTar = 0.0
+        var pTrans = 0.0
+        var cantPagosPedidos = 0
+        try {
+            val curPagos = db.rawQuery(
+                "SELECT metodo_pago, SUM(monto), COUNT(*) FROM pagos_pedido WHERE turno_id = ? GROUP BY metodo_pago",
+                arrayOf(turnoId.toString())
+            )
+            while (curPagos.moveToNext()) {
+                val mp = curPagos.getString(0)
+                val suma = curPagos.getDouble(1)
+                val cant = curPagos.getInt(2)
+                cantPagosPedidos += cant
+                when (mp) {
+                    "EFECTIVO" -> pEf += suma
+                    "TARJETA" -> pTar += suma
+                    "TRANSFERENCIA" -> pTrans += suma
+                }
+            }
+            curPagos.close()
+        } catch (e: Exception) {
+            // Silencioso
+        }
+
+        val totalEfectivoCaja = vEf + pEf
+        val totalTarjetaCaja = vTar + pTar
+        val totalTransfCaja = vTrans + pTrans
+
         // Gastos de este turno exclusivo
         var gastos = 0.0
         val curG = db.rawQuery("SELECT SUM(monto) FROM gastos WHERE turno_id = ?", arrayOf(turnoId.toString()))
@@ -1032,7 +1483,7 @@ class InterfazJavascript(
         if (curCantG.moveToFirst()) cantGastos = curCantG.getInt(0)
         curCantG.close()
 
-        val esperado = montoInicial + vEf - gastos
+        val esperado = montoInicial + totalEfectivoCaja - gastos
         val diferencia = if (estado == "ABIERTO") 0.0 else (contado - esperado)
 
         res.put("exito", true)
@@ -1043,10 +1494,14 @@ class InterfazJavascript(
         res.put("cierre", cierre)
         res.put("estado", estado)
         res.put("montoApertura", montoInicial)
-        res.put("ventasEfectivo", vEf)
-        res.put("ventasTarjeta", vTar)
-        res.put("ventasTransferencia", vTrans)
-        res.put("totalVentas", vEf + vTar + vTrans)
+        res.put("ventasEfectivo", totalEfectivoCaja)
+        res.put("ventasTarjeta", totalTarjetaCaja)
+        res.put("ventasTransferencia", totalTransfCaja)
+        res.put("pedidosEfectivo", pEf)
+        res.put("pedidosTarjeta", pTar)
+        res.put("pedidosTransferencia", pTrans)
+        res.put("cantPagosPedidos", cantPagosPedidos)
+        res.put("totalVentas", (vEf + vTar + vTrans) + (pEf + pTar + pTrans))
         res.put("totalGastos", gastos)
         res.put("cantidadVentas", cantVentas)
         res.put("cantidadGastos", cantGastos)
@@ -1545,7 +2000,7 @@ class InterfazJavascript(
         }
 
         val config = JSONObject(obtenerConfiguracion())
-        val nombreNegocio = config.optString("negocio_nombre", "ROSTICERIA POS")
+        val nombreNegocio = config.optString("negocio_nombre", "PASTELERIA POS")
         val tipo = config.optString("impresora_tipo", "BLUETOOTH")
 
         if (mac.isBlank()) {
@@ -1573,7 +2028,7 @@ class InterfazJavascript(
 
         val modoPapel = if (columnas == 48) "80mm" else "58mm"
         val itemsPrueba = listOf(
-            ImpresoraEscPos.FilaItem(1, "Pollo Entero Rosticero", 195.0, 195.0, "Prueba de impresion exitosa ($modoPapel)")
+            ImpresoraEscPos.FilaItem(1, "Pastel 3 Leches Vainilla", 320.0, 320.0, "Prueba de impresion exitosa ($modoPapel)")
         )
         val pieAdicional = config.optString("negocio_mensaje_adicional", "")
         val pie = config.optString("negocio_mensaje", "Configuracion validada")
@@ -1644,7 +2099,7 @@ class InterfazJavascript(
         curDet.close()
 
         val config = JSONObject(obtenerConfiguracion())
-        val nombreNegocio = config.optString("negocio_nombre", "ROSTICERÍA")
+        val nombreNegocio = config.optString("negocio_nombre", "PASTELERÍA POS")
         val direccion = config.optString("negocio_direccion", "")
         val telefono = config.optString("negocio_telefono", "")
         val pie = config.optString("negocio_mensaje", "¡Gracias por su compra!")
@@ -1686,6 +2141,147 @@ class InterfazJavascript(
         }
     }
 
+    private fun ejecutarImpresionPedidoConResultado(pedidoId: Long): ResultadoImpresion {
+        val db = dbHelper.readableDatabase
+        val curPed = db.rawQuery("""
+            SELECT p.folio, p.fecha_creacion, p.fecha_entrega, p.cliente_nombre, p.cliente_telefono,
+                   p.total, p.anticipo_acumulado, p.saldo_pendiente, p.notas, u.nombre as cajero
+            FROM pedidos p
+            JOIN usuarios u ON p.usuario_id = u.id
+            WHERE p.id = ?
+        """.trimIndent(), arrayOf(pedidoId.toString()))
+
+        if (!curPed.moveToFirst()) {
+            curPed.close()
+            return ResultadoImpresion(false, "Pedido no encontrado")
+        }
+
+        val folio = curPed.getLong(0)
+        val fechaCreacion = curPed.getString(1)
+        val fechaEntrega = curPed.getString(2)
+        val clienteNombre = curPed.getString(3)
+        val clienteTelefono = curPed.getString(4) ?: ""
+        val total = curPed.getDouble(5)
+        val anticipo = curPed.getDouble(6)
+        val saldoPendiente = curPed.getDouble(7)
+        val notas = curPed.getString(8) ?: ""
+        val cajero = curPed.getString(9)
+        curPed.close()
+
+        var metodoPagoAnticipo = "EFECTIVO"
+        val curP = db.rawQuery("SELECT metodo_pago FROM pagos_pedido WHERE pedido_id = ? ORDER BY id ASC LIMIT 1", arrayOf(pedidoId.toString()))
+        if (curP.moveToFirst()) {
+            metodoPagoAnticipo = curP.getString(0)
+        }
+        curP.close()
+
+        val items = mutableListOf<ImpresoraEscPos.FilaItem>()
+        val curDet = db.rawQuery(
+            "SELECT cantidad, nombre_producto, precio_unitario, subtotal, notas FROM detalles_pedido WHERE pedido_id = ?",
+            arrayOf(pedidoId.toString())
+        )
+        while (curDet.moveToNext()) {
+            items.add(
+                ImpresoraEscPos.FilaItem(
+                    curDet.getInt(0),
+                    curDet.getString(1),
+                    curDet.getDouble(2),
+                    curDet.getDouble(3),
+                    curDet.getString(4)
+                )
+            )
+        }
+        curDet.close()
+
+        val config = JSONObject(obtenerConfiguracion())
+        val nombreNegocio = config.optString("negocio_nombre", "PASTELERÍA POS")
+        val direccion = config.optString("negocio_direccion", "")
+        val telefono = config.optString("negocio_telefono", "")
+        val pie = config.optString("negocio_mensaje", "¡Gracias por su preferencia!")
+        val pieAdicional = config.optString("negocio_mensaje_adicional", "")
+        val tipo = config.optString("impresora_tipo", "BLUETOOTH")
+        val mac = config.optString("impresora_mac", "")
+        val ip = config.optString("impresora_ip", "")
+        val puerto = config.optInt("impresora_puerto", 9100)
+        val ancho = config.optInt("impresora_ancho", 58)
+        val columnas = ImpresoraEscPos.resolverColumnas(ancho)
+
+        val bytes = ImpresoraEscPos.generarTicketPedido(
+            nombreNegocio, direccion, telefono, pie, pieAdicional, folio, fechaCreacion,
+            fechaEntrega, clienteNombre, clienteTelefono, cajero, items, total,
+            anticipo, saldoPendiente, metodoPagoAnticipo, notas, columnas
+        )
+
+        val resImpr = if (tipo == "BLUETOOTH") {
+            ImpresoraBluetooth.imprimirConResultado(mac, bytes)
+        } else {
+            ImpresoraRed.imprimirConResultado(ip, puerto, bytes)
+        }
+
+        if (resImpr.exito) {
+            try {
+                val dbWrite = dbHelper.writableDatabase
+                val cv = ContentValues().apply { put("ticket_impreso", 1) }
+                dbWrite.update("pedidos", cv, "id = ?", arrayOf(pedidoId.toString()))
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        return resImpr
+    }
+
+    private fun ejecutarImpresionLiquidacionConResultado(pedidoId: Long, pagoId: Long): ResultadoImpresion {
+        val db = dbHelper.readableDatabase
+        val curPed = db.rawQuery("SELECT folio, cliente_nombre, saldo_pendiente FROM pedidos WHERE id = ?", arrayOf(pedidoId.toString()))
+        if (!curPed.moveToFirst()) {
+            curPed.close()
+            return ResultadoImpresion(false, "Pedido no encontrado")
+        }
+        val folio = curPed.getLong(0)
+        val clienteNombre = curPed.getString(1)
+        val saldoRestante = curPed.getDouble(2)
+        curPed.close()
+
+        val curPago = db.rawQuery("""
+            SELECT pg.fecha, pg.monto, pg.metodo_pago, u.nombre as cajero
+            FROM pagos_pedido pg
+            JOIN usuarios u ON pg.usuario_id = u.id
+            WHERE pg.id = ?
+        """.trimIndent(), arrayOf(pagoId.toString()))
+
+        if (!curPago.moveToFirst()) {
+            curPago.close()
+            return ResultadoImpresion(false, "Pago no encontrado")
+        }
+        val fecha = curPago.getString(0)
+        val montoLiquidado = curPago.getDouble(1)
+        val metodoPago = curPago.getString(2)
+        val cajero = curPago.getString(3)
+        curPago.close()
+
+        val config = JSONObject(obtenerConfiguracion())
+        val nombreNegocio = config.optString("negocio_nombre", "PASTELERÍA POS")
+        val direccion = config.optString("negocio_direccion", "")
+        val telefono = config.optString("negocio_telefono", "")
+        val tipo = config.optString("impresora_tipo", "BLUETOOTH")
+        val mac = config.optString("impresora_mac", "")
+        val ip = config.optString("impresora_ip", "")
+        val puerto = config.optInt("impresora_puerto", 9100)
+        val ancho = config.optInt("impresora_ancho", 58)
+        val columnas = ImpresoraEscPos.resolverColumnas(ancho)
+
+        val bytes = ImpresoraEscPos.generarTicketLiquidacionPedido(
+            nombreNegocio, direccion, telefono, folio, fecha, clienteNombre,
+            cajero, montoLiquidado, metodoPago, saldoRestante, columnas
+        )
+
+        return if (tipo == "BLUETOOTH") {
+            ImpresoraBluetooth.imprimirConResultado(mac, bytes)
+        } else {
+            ImpresoraRed.imprimirConResultado(ip, puerto, bytes)
+        }
+    }
+
     private fun ejecutarImpresionCorte(turnoId: Long): Boolean {
         return ejecutarImpresionCorteConResultado(turnoId).exito
     }
@@ -1697,7 +2293,7 @@ class InterfazJavascript(
         }
 
         val config = JSONObject(obtenerConfiguracion())
-        val nombreNegocio = config.optString("negocio_nombre", "ROSTICERÍA")
+        val nombreNegocio = config.optString("negocio_nombre", "PASTELERÍA POS")
         val tipo = config.optString("impresora_tipo", "BLUETOOTH")
         val mac = config.optString("impresora_mac", "")
         val ip = config.optString("impresora_ip", "")
@@ -1900,7 +2496,7 @@ class InterfazJavascript(
 
         try {
             val dirDescargas = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val carpetaApp = File(dirDescargas, "RosticeriaPOS")
+            val carpetaApp = File(dirDescargas, "PasteleriaPOS")
             if (!carpetaApp.exists()) carpetaApp.mkdirs()
 
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
@@ -1954,7 +2550,7 @@ class InterfazJavascript(
 
             res.put("exito", true)
             res.put("rutaArchivos", carpetaApp.absolutePath)
-            res.put("mensaje", "3 archivos exportados (Ventas, Gastos, Cortes) en: Descargas/RosticeriaPOS")
+            res.put("mensaje", "3 archivos exportados (Ventas, Gastos, Cortes) en: Descargas/PasteleriaPOS")
         } catch (e: Exception) {
             e.printStackTrace()
             res.put("exito", false)
@@ -2337,13 +2933,14 @@ class InterfazJavascript(
                 dbW.execSQL("UPDATE categorias SET icono = ''")
             } catch (_: Exception) {}
 
-            // 1. Asegurar categorías base
+            // 1. Asegurar categorías base de pastelería
             val categoriasBase = listOf(
-                Pair("Pollos", ""),
-                Pair("Combos", ""),
-                Pair("Complementos", ""),
-                Pair("Salsas", ""),
-                Pair("Bebidas", "")
+                Pair("Pasteles", ""),
+                Pair("Rebanadas", ""),
+                Pair("Tartas y Pays", ""),
+                Pair("Postres", ""),
+                Pair("Panadería", ""),
+                Pair("Cafetería", "")
             )
             for (cat in categoriasBase) {
                 val curC = dbW.rawQuery("SELECT id, activo FROM categorias WHERE LOWER(nombre) = LOWER(?)", arrayOf(cat.first))
@@ -2555,22 +3152,24 @@ class InterfazJavascript(
             check.close()
             if (count == 0) {
                 val productos = listOf(
-                    Triple("Pollo Entero Rosticero", "Pollos", 195.0),
-                    Triple("Medio Pollo Rosticero", "Pollos", 105.0),
-                    Triple("Cuarto de Pollo", "Pollos", 60.0),
-                    Triple("Paquete Familiar (2 Pollos + Guarniciones)", "Combos", 440.0),
-                    Triple("Combo Individual (Medio Pollo + Papas Cambray)", "Combos", 145.0),
-                    Triple("Papas Cambray con Cebollitas", "Complementos", 45.0),
-                    Triple("Arroz Rojo Casero (1/2 Litro)", "Complementos", 35.0),
-                    Triple("Frijoles Charros (1/2 Litro)", "Complementos", 40.0),
-                    Triple("Espagueti a la Crema (1/2 Litro)", "Complementos", 35.0),
-                    Triple("Orden de Tortillas (1/2 Kg)", "Complementos", 16.0),
-                    Triple("Salsa Especial Habanero", "Salsas", 20.0),
-                    Triple("Salsa Verde Asada", "Salsas", 20.0),
-                    Triple("Refresco 600 ml", "Bebidas", 25.0),
-                    Triple("Refresco 2 Litros", "Bebidas", 45.0),
-                    Triple("Agua Fresca Horchata 1L", "Bebidas", 35.0),
-                    Triple("Agua Fresca Jamaica 1L", "Bebidas", 35.0)
+                    Triple("Pastel Tres Leches Frutos Rojos", "Pasteles", 340.0),
+                    Triple("Pastel Chocolate Trufado Supremo", "Pasteles", 380.0),
+                    Triple("Pastel Zanahoria & Nuez con Betún", "Pasteles", 320.0),
+                    Triple("Rebanada Cheesecake Fresa", "Rebanadas", 68.0),
+                    Triple("Rebanada Red Velvet Clásica", "Rebanadas", 65.0),
+                    Triple("Rebanada Ópera Francesa", "Rebanadas", 72.0),
+                    Triple("Tarta Artesanal Frutas Frescas", "Tartas y Pays", 290.0),
+                    Triple("Pay de Limón Merengado", "Tartas y Pays", 260.0),
+                    Triple("Pay de Queso con Zarzamora", "Tartas y Pays", 270.0),
+                    Triple("Cupcake Gourmet Vainilla y Fresa", "Postres", 38.0),
+                    Triple("Caja de Macarons Surtidos (6 pzas)", "Postres", 145.0),
+                    Triple("Flan Napolitano Casero", "Postres", 45.0),
+                    Triple("Croissant Mantequilla Almendrado", "Panadería", 42.0),
+                    Triple("Rol de Canela con Glaseado Crema", "Panadería", 45.0),
+                    Triple("Concha Artesanal Vainilla / Chocolate", "Panadería", 22.0),
+                    Triple("Café Capuchino Vainilla (12 oz)", "Cafetería", 55.0),
+                    Triple("Café Americano Gourmet (12 oz)", "Cafetería", 36.0),
+                    Triple("Frappé Moka & Chantilly", "Cafetería", 68.0)
                 )
                 for (p in productos) {
                     val cv = ContentValues().apply {

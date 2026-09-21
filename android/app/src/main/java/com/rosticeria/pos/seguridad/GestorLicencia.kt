@@ -74,9 +74,9 @@ object GestorLicencia {
             val b3 = parte16.substring(8, 12)
             val b4 = parte16.substring(12, 16)
 
-            "RPOS-$b1-$b2-$b3-$b4"
+            "PPOS-$b1-$b2-$b3-$b4"
         } catch (e: Exception) {
-            "RPOS-0000-0000-0000-0000"
+            "PPOS-0000-0000-0000-0000"
         }
     }
 
@@ -87,10 +87,10 @@ object GestorLicencia {
         val claveLimpia = clave.trim().uppercase()
         val partes = claveLimpia.split("-")
 
-        if (partes.size != 6 || partes[0] != "RPOS") {
+        if (partes.size != 6 || (partes[0] != "RPOS" && partes[0] != "PPOS")) {
             return ResultadoValidacion(
                 valida = false,
-                mensaje = "Formato de código inválido. Debe ser RPOS-[TIPO/FECHA]-XXXX-XXXX-XXXX-XXXX."
+                mensaje = "Formato de código inválido. Debe ser PPOS-[TIPO/FECHA]-XXXX-XXXX-XXXX-XXXX."
             )
         }
 
@@ -98,21 +98,33 @@ object GestorLicencia {
         val firmaIngresada = "${partes[2]}${partes[3]}${partes[4]}${partes[5]}"
 
         // Reconstruir el payload firmado: [TAG]|[HARDWARE_ID]
-        val payload = "$tagTipo|$hardwareIdEsperado"
+        // Soportar firmas generadas tanto con prefijo PPOS- como con RPOS-
+        val hwSufijo = hardwareIdEsperado.removePrefix("RPOS-").removePrefix("PPOS-")
+        val payloadsPosibles = listOf(
+            "$tagTipo|$hardwareIdEsperado",
+            "$tagTipo|PPOS-$hwSufijo",
+            "$tagTipo|RPOS-$hwSufijo"
+        )
 
-        // Calcular HMAC-SHA256 con la clave maestra
-        val firmaCalculada = try {
-            val keySpec = SecretKeySpec(MASTER_SECRET_KEY.toByteArray(Charsets.UTF_8), "HmacSHA256")
-            val mac = Mac.getInstance("HmacSHA256")
-            mac.init(keySpec)
-            val hashBytes = mac.doFinal(payload.toByteArray(Charsets.UTF_8))
-            val hex = hashBytes.joinToString("") { "%02X".format(it) }
-            hex.substring(0, 16)
-        } catch (e: Exception) {
-            return ResultadoValidacion(valida = false, mensaje = "Error criptográfico al validar la clave: ${e.message}")
+        var esValida = false
+        for (payload in payloadsPosibles) {
+            val firmaCalculada = try {
+                val keySpec = SecretKeySpec(MASTER_SECRET_KEY.toByteArray(Charsets.UTF_8), "HmacSHA256")
+                val mac = Mac.getInstance("HmacSHA256")
+                mac.init(keySpec)
+                val hashBytes = mac.doFinal(payload.toByteArray(Charsets.UTF_8))
+                val hex = hashBytes.joinToString("") { "%02X".format(it) }
+                hex.substring(0, 16)
+            } catch (e: Exception) {
+                null
+            }
+            if (firmaCalculada != null && firmaCalculada.equals(firmaIngresada, ignoreCase = true)) {
+                esValida = true
+                break
+            }
         }
 
-        if (!firmaCalculada.equals(firmaIngresada, ignoreCase = true)) {
+        if (!esValida) {
             return ResultadoValidacion(
                 valida = false,
                 mensaje = "Código no válido para este dispositivo o alterado."

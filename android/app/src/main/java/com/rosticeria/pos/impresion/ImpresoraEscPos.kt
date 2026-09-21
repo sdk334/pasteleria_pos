@@ -381,6 +381,222 @@ object ImpresoraEscPos {
         return out.toByteArray()
     }
 
+    fun generarTicketPedido(
+        nombreNegocio: String,
+        direccion: String,
+        telefono: String,
+        mensajePie: String,
+        mensajeAdicional: String = "",
+        folio: Long,
+        fechaCreacion: String,
+        fechaEntrega: String,
+        clienteNombre: String,
+        clienteTelefono: String,
+        cajero: String,
+        items: List<FilaItem>,
+        total: Double,
+        anticipo: Double,
+        saldoPendiente: Double,
+        metodoPagoAnticipo: String,
+        notasPedido: String = "",
+        anchoColumnas: Int = 32
+    ): ByteArray {
+        val cols = resolverColumnas(anchoColumnas)
+        val out = ByteArrayOutputStream()
+
+        out.write(ESC_INICIAR)
+        out.write(ESC_CAJON)
+
+        // Encabezado
+        out.write(ESC_CENTRO)
+        out.write(ESC_DOBLE_ALTO_ON)
+        out.write(ESC_NEGRITA_ON)
+        escribir(out, "$nombreNegocio\n")
+        out.write(ESC_DOBLE_OFF)
+        escribir(out, "*** COMPROBANTE DE APARTADO ***\n")
+        out.write(ESC_NEGRITA_OFF)
+
+        if (direccion.isNotBlank()) {
+            for (linea in dividirTexto(direccion, cols)) {
+                escribir(out, "$linea\n")
+            }
+        }
+        if (telefono.isNotBlank()) {
+            escribir(out, "TEL: $telefono\n")
+        }
+
+        escribir(out, separador('=', cols))
+
+        // Info Pedido
+        out.write(ESC_IZQ)
+        out.write(ESC_NEGRITA_ON)
+        escribir(out, "FOLIO PEDIDO: #PED-$folio\n")
+        out.write(ESC_NEGRITA_OFF)
+        escribir(out, "FECHA PEDIDO: $fechaCreacion\n")
+        if (cajero.isNotBlank()) {
+            escribir(out, "LE ATENDIO: $cajero\n")
+        }
+
+        escribir(out, separador('-', cols))
+        out.write(ESC_NEGRITA_ON)
+        escribir(out, "DATOS DE ENTREGA:\n")
+        out.write(ESC_NEGRITA_OFF)
+        escribir(out, "CLIENTE: $clienteNombre\n")
+        if (clienteTelefono.isNotBlank()) {
+            escribir(out, "TELEFONO: $clienteTelefono\n")
+        }
+
+        out.write(ESC_DOBLE_ALTO_ON)
+        out.write(ESC_NEGRITA_ON)
+        escribir(out, "ENTREGA: $fechaEntrega\n")
+        out.write(ESC_DOBLE_OFF)
+        out.write(ESC_NEGRITA_OFF)
+
+        if (notasPedido.isNotBlank()) {
+            escribir(out, separador('-', cols))
+            out.write(ESC_NEGRITA_ON)
+            escribir(out, "DEDICATORIA / NOTAS:\n")
+            out.write(ESC_NEGRITA_OFF)
+            for (linea in dividirTexto(notasPedido, cols)) {
+                escribir(out, "  $linea\n")
+            }
+        }
+
+        escribir(out, separador('-', cols))
+
+        // Artículos
+        out.write(ESC_NEGRITA_ON)
+        if (cols == 32) {
+            escribir(out, "CANT DESCRIPCION           TOTAL\n")
+        } else {
+            escribir(out, "CANT DESCRIPCION                PRECIO     TOTAL\n")
+        }
+        out.write(ESC_NEGRITA_OFF)
+
+        for (item in items) {
+            val cantStr = item.cantidad.toString().padEnd(5)
+            val subtotalStr = "$%.2f".format(item.subtotal)
+
+            if (cols == 32) {
+                val totalStr = subtotalStr.padStart(9)
+                val lineasDesc = dividirNombreProducto(item.nombre, maxLinea1 = 18, maxLineasResto = 26)
+                val primerDesc = (lineasDesc.getOrNull(0) ?: item.nombre.take(18)).padEnd(18)
+                escribir(out, "$cantStr$primerDesc$totalStr\n")
+                for (i in 1 until lineasDesc.size) {
+                    escribir(out, "     ${lineasDesc[i]}\n")
+                }
+                if (item.cantidad > 1) {
+                    escribir(out, "     (${item.cantidad} x $%.2f)\n".format(item.precioUnitario))
+                }
+            } else {
+                val precioStr = "$%.2f".format(item.precioUnitario).padStart(10)
+                val totalStr = subtotalStr.padStart(10)
+                val lineasDesc = dividirNombreProducto(item.nombre, maxLinea1 = 23, maxLineasResto = 43)
+                val primerDesc = (lineasDesc.getOrNull(0) ?: item.nombre.take(23)).padEnd(23)
+                escribir(out, "$cantStr$primerDesc$precioStr$totalStr\n")
+                for (i in 1 until lineasDesc.size) {
+                    escribir(out, "     ${lineasDesc[i]}\n")
+                }
+            }
+
+            if (!item.notas.isNullOrBlank()) {
+                val maxNota = if (cols == 32) 24 else 40
+                for (lineaNota in dividirTexto(item.notas, maxNota)) {
+                    escribir(out, "     * $lineaNota\n")
+                }
+            }
+        }
+
+        escribir(out, separador('=', cols))
+
+        // Totales y Saldo
+        escribir(out, filaClaveValor("TOTAL ORDEN:", "$%.2f".format(total), cols))
+        escribir(out, filaClaveValor("ANTICIPO ($metodoPagoAnticipo):", "$%.2f".format(anticipo), cols))
+
+        escribir(out, separador('-', cols))
+        out.write(ESC_DOBLE_ALTO_ON)
+        out.write(ESC_NEGRITA_ON)
+        escribir(out, filaClaveValor("SALDO PENDIENTE:", "$%.2f".format(saldoPendiente), cols))
+        out.write(ESC_DOBLE_OFF)
+        out.write(ESC_NEGRITA_OFF)
+
+        escribir(out, separador('=', cols))
+        out.write(ESC_CENTRO)
+        escribir(out, "Presente este comprobante al recoger su pedido.\n")
+        if (mensajePie.isNotBlank()) {
+            escribir(out, "$mensajePie\n")
+        }
+        if (mensajeAdicional.isNotBlank()) {
+            escribir(out, "$mensajeAdicional\n")
+        }
+        escribir(out, "\n\n\n\n")
+        out.write(GS_CORTE)
+
+        return out.toByteArray()
+    }
+
+    fun generarTicketLiquidacionPedido(
+        nombreNegocio: String,
+        direccion: String,
+        telefono: String,
+        folio: Long,
+        fecha: String,
+        clienteNombre: String,
+        cajero: String,
+        montoLiquidado: Double,
+        metodoPago: String,
+        saldoRestante: Double,
+        anchoColumnas: Int = 32
+    ): ByteArray {
+        val cols = resolverColumnas(anchoColumnas)
+        val out = ByteArrayOutputStream()
+
+        out.write(ESC_INICIAR)
+        out.write(ESC_CAJON)
+
+        out.write(ESC_CENTRO)
+        out.write(ESC_DOBLE_ALTO_ON)
+        out.write(ESC_NEGRITA_ON)
+        escribir(out, "$nombreNegocio\n")
+        out.write(ESC_DOBLE_OFF)
+        escribir(out, "*** LIQUIDACION DE PEDIDO ***\n")
+        out.write(ESC_NEGRITA_OFF)
+
+        if (direccion.isNotBlank()) escribir(out, "$direccion\n")
+        if (telefono.isNotBlank()) escribir(out, "TEL: $telefono\n")
+
+        escribir(out, separador('=', cols))
+        out.write(ESC_IZQ)
+        out.write(ESC_NEGRITA_ON)
+        escribir(out, "FOLIO PEDIDO: #PED-$folio\n")
+        out.write(ESC_NEGRITA_OFF)
+        escribir(out, "FECHA COBRO: $fecha\n")
+        escribir(out, "CLIENTE: $clienteNombre\n")
+        if (cajero.isNotBlank()) escribir(out, "LE ATENDIO: $cajero\n")
+
+        escribir(out, separador('-', cols))
+        out.write(ESC_NEGRITA_ON)
+        escribir(out, filaClaveValor("PAGO / LIQUIDACION:", "$%.2f".format(montoLiquidado), cols))
+        escribir(out, filaClaveValor("METODO DE PAGO:", metodoPago, cols))
+        escribir(out, filaClaveValor("SALDO RESTANTE:", "$%.2f".format(saldoRestante), cols))
+        out.write(ESC_NEGRITA_OFF)
+
+        escribir(out, separador('=', cols))
+        out.write(ESC_CENTRO)
+        if (saldoRestante <= 0.01) {
+            out.write(ESC_NEGRITA_ON)
+            escribir(out, "PEDIDO TOTALMENTE LIQUIDADO\n")
+            escribir(out, "¡GRACIAS POR SU PREFERENCIA!\n")
+            out.write(ESC_NEGRITA_OFF)
+        } else {
+            escribir(out, "Abono registrado exitosamente.\n")
+        }
+        escribir(out, "\n\n\n\n")
+        out.write(GS_CORTE)
+
+        return out.toByteArray()
+    }
+
     fun generarTicketCorteConsolidado(
         nombreNegocio: String,
         fecha: String,

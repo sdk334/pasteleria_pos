@@ -273,8 +273,8 @@
 }
 
 .btn-cant:active {
-    background: linear-gradient(135deg, #f59e0b, #ea580c);
-    color: #1a0e08;
+    background: linear-gradient(135deg, var(--color-primario), var(--color-fuego));
+    color: #ffffff;
 }
 
 .item-cant-numero {
@@ -362,7 +362,7 @@
 
 /* 2. BARRA DE ACCIONES DE TURNO DENTRO DE CORTE (COMPACTA Y MODERNA) */
 .barra-acciones-turno-destacada {
-    background: linear-gradient(135deg, rgba(36, 27, 22, 0.95) 0%, rgba(23, 17, 14, 0.98) 100%);
+    background: linear-gradient(135deg, rgba(40, 25, 38, 0.95) 0%, rgba(20, 13, 19, 0.98) 100%);
     border: 1.5px solid var(--color-primario);
     border-radius: 14px;
     padding: 12px 18px;
@@ -431,8 +431,8 @@
 }
 
 .btn-accion-corte-gasto {
-    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-    color: #1a0e08;
+    background: linear-gradient(135deg, var(--color-primario) 0%, #be123c 100%);
+    color: #ffffff;
 }
 
 .btn-accion-corte-cierre {
@@ -966,15 +966,15 @@
 }
 
 .btn-guardar-config {
-    background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%);
-    color: #1a0e08;
+    background: linear-gradient(135deg, var(--color-primario) 0%, #be123c 100%);
+    color: #ffffff;
     font-size: 16px;
     font-weight: 800;
     padding: 12px 28px;
     border-radius: 12px;
     border: none;
     cursor: pointer;
-    box-shadow: 0 4px 14px rgba(234, 88, 12, 0.35);
+    box-shadow: 0 4px 14px rgba(225, 29, 72, 0.35);
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -1399,16 +1399,16 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: radial-gradient(circle at 50% 30%, #1e1b18 0%, #0c0a09 100%);
+    background: radial-gradient(circle at 50% 30%, #291523 0%, #140d13 100%);
     padding: 24px;
     z-index: 10000;
 }
 
 .tarjeta-activacion-app {
-    background: rgba(28, 25, 23, 0.95);
-    border: 1px solid rgba(245, 158, 11, 0.3);
+    background: rgba(30, 19, 28, 0.95);
+    border: 1px solid rgba(225, 29, 72, 0.3);
     border-radius: 24px;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8), 0 0 40px rgba(245, 158, 11, 0.15);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8), 0 0 40px rgba(225, 29, 72, 0.15);
     width: 100%;
     max-width: 620px;
     padding: 36px 40px;
@@ -1422,11 +1422,12 @@
     to { opacity: 1; transform: scale(1); }
 }
 
-.icono-pollo-activacion {
+.icono-pollo-activacion,
+.icono-pasteleria-activacion {
     font-size: 54px;
     margin-bottom: 12px;
     display: inline-block;
-    filter: drop-shadow(0 4px 15px rgba(245, 158, 11, 0.4));
+    filter: drop-shadow(0 4px 15px rgba(225, 29, 72, 0.4));
 }
 
 .titulo-activacion {
@@ -1863,15 +1864,15 @@
     gap: 10px;
     padding: 14px 28px;
     min-height: 52px;
-    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-    color: #1a0e08;
+    background: linear-gradient(135deg, var(--color-primario) 0%, #be123c 100%);
+    color: #ffffff;
     font-size: 16px;
     font-weight: 900;
     letter-spacing: 0.3px;
     border-radius: 12px;
-    border: 2px solid #fde68a;
+    border: 2px solid #fecdd3;
     cursor: pointer;
-    box-shadow: 0 4px 18px rgba(245, 158, 11, 0.45);
+    box-shadow: 0 4px 18px rgba(225, 29, 72, 0.45);
     transition: transform 0.08s ease, filter 0.15s ease;
 }
 
@@ -1923,7 +1924,7 @@
 }
 
 .bloque-gastos-cajero {
-    background: #140e0a;
+    background: #190f17;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 14px;
     padding: 18px 20px;
@@ -1932,7 +1933,7 @@
 .titulo-gastos-cajero {
     font-size: 16px;
     font-weight: 700;
-    color: #f59e0b;
+    color: var(--color-dorado);
     margin: 0 0 14px 0;
 }
 
@@ -1940,8 +1941,8 @@
    VISUALIZADOR Y GENERADOR DE REPORTE PDF COMPLETO
    ==================================================== */
 .btn-accion-dorado {
-    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-    color: #1a0e08;
+    background: linear-gradient(135deg, var(--color-primario) 0%, #be123c 100%);
+    color: #ffffff;
     border: none;
     padding: 8px 16px;
     border-radius: 8px;
@@ -2498,5 +2499,596 @@
     background: #ef4444;
     color: #fff;
 }
+
+/* ====================================================
+   MÓDULO DE PEDIDOS, APARTADOS Y ANTICIPOS (PASTELERÍA)
+   ==================================================== */
+
+.panel-pedidos-contenedor {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 18px 24px;
+    gap: 16px;
+    overflow-y: auto;
+}
+
+.panel-cabecera-pedidos {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(225, 29, 72, 0.18);
+}
+
+.titulo-pedidos-bloque h2 {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--texto-principal);
+    margin: 0 0 4px 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.subtitulo-pedidos {
+    font-size: 13px;
+    color: var(--texto-secundario);
+    margin: 0;
+}
+
+.acciones-pedidos-cabecera {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.buscador-pedidos-caja {
+    display: flex;
+    align-items: center;
+    background: rgba(20, 13, 19, 0.85);
+    border: 1.5px solid rgba(225, 29, 72, 0.35);
+    border-radius: 12px;
+    padding: 0 12px;
+    min-width: 280px;
+    transition: all 0.2s ease;
+}
+
+.buscador-pedidos-caja:focus-within {
+    border-color: var(--color-primario);
+    box-shadow: 0 0 12px rgba(225, 29, 72, 0.25);
+}
+
+.input-buscar-pedidos {
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #ffffff;
+    font-size: 14px;
+    padding: 10px 8px;
+    width: 100%;
+}
+
+.btn-limpiar-busqueda {
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    cursor: pointer;
+    font-size: 14px;
+    padding: 4px;
+}
+
+.btn-limpiar-busqueda:hover {
+    color: #ffffff;
+}
+
+.btn-nuevo-encargo {
+    background: linear-gradient(135deg, var(--color-primario) 0%, #be123c 100%);
+    color: #ffffff;
+    border: none;
+    border-radius: 12px;
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(225, 29, 72, 0.35);
+    transition: all 0.15s ease;
+}
+
+.btn-nuevo-encargo:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(225, 29, 72, 0.5);
+}
+
+/* Filtros Pills de Pedidos */
+.filtros-pedidos-barra {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+}
+
+.filtro-pedido-pill {
+    background: rgba(30, 19, 28, 0.7);
+    color: var(--texto-secundario);
+    border: 1px solid rgba(225, 29, 72, 0.25);
+    border-radius: 999px;
+    padding: 7px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+}
+
+.filtro-pedido-pill:hover {
+    background: rgba(225, 29, 72, 0.15);
+    color: #ffffff;
+    border-color: var(--color-primario);
+}
+
+.filtro-pedido-pill.activa {
+    background: var(--color-primario);
+    color: #ffffff;
+    border-color: var(--color-primario);
+    box-shadow: 0 2px 10px rgba(225, 29, 72, 0.4);
+}
+
+.contador-filtro {
+    background: rgba(0, 0, 0, 0.35);
+    border-radius: 10px;
+    padding: 1px 7px;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+/* Grid de Tarjetas de Pedidos */
+.contenedor-tarjetas-pedidos {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 16px;
+    align-items: start;
+}
+
+.tarjeta-pedido {
+    background: rgba(30, 19, 28, 0.92);
+    border: 1px solid rgba(225, 29, 72, 0.22);
+    border-radius: 16px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+    transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tarjeta-pedido:hover {
+    border-color: rgba(225, 29, 72, 0.5);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 15px rgba(225, 29, 72, 0.15);
+}
+
+.tarjeta-pedido.es-hoy {
+    border-left: 5px solid var(--color-dorado);
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.05) 0%, rgba(30, 19, 28, 0.95) 100%);
+}
+
+.tarjeta-pedido-cabecera {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.badge-folio-pedido {
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--color-dorado);
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    border-radius: 8px;
+    padding: 3px 9px;
+}
+
+.badge-estado-pedido {
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-radius: 8px;
+    padding: 3px 9px;
+}
+
+.estado-pendiente {
+    background: rgba(245, 158, 11, 0.2);
+    color: #f59e0b;
+    border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.estado-listo {
+    background: rgba(59, 130, 246, 0.2);
+    color: #60a5fa;
+    border: 1px solid rgba(59, 130, 246, 0.4);
+}
+
+.estado-liquidado {
+    background: rgba(16, 185, 129, 0.2);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.estado-entregado {
+    background: rgba(148, 163, 184, 0.15);
+    color: #94a3b8;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.estado-cancelado {
+    background: rgba(239, 68, 68, 0.2);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.4);
+}
+
+.tarjeta-pedido-cliente {
+    font-size: 15px;
+    font-weight: 700;
+    color: #ffffff;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.tarjeta-pedido-tel {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--texto-secundario);
+}
+
+.tarjeta-pedido-entrega {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--color-dorado);
+    background: rgba(245, 158, 11, 0.08);
+    border-radius: 8px;
+    padding: 6px 10px;
+}
+
+.tarjeta-pedido-dedicatoria {
+    font-size: 12.5px;
+    font-style: italic;
+    color: #fbcfe8;
+    background: rgba(225, 29, 72, 0.08);
+    border-left: 3px solid var(--color-primario);
+    border-radius: 0 8px 8px 0;
+    padding: 6px 10px;
+    margin: 0;
+}
+
+.tarjeta-pedido-items-lista {
+    font-size: 12.5px;
+    color: #cbd5e1;
+    line-height: 1.4;
+    max-height: 54px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tarjeta-pedido-totales-caja {
+    background: rgba(20, 13, 19, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.totales-col-detalle {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11.5px;
+    color: #94a3b8;
+}
+
+.totales-col-saldo {
+    text-align: right;
+}
+
+.etiqueta-saldo-card {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: #e2e8f0;
+}
+
+.monto-saldo-card {
+    font-size: 17px;
+    font-weight: 900;
+    color: var(--color-dorado);
+}
+
+.tarjeta-pedido-acciones {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+}
+
+.btn-accion-pedido {
+    flex: 1;
+    min-width: 100px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    font-weight: 700;
+    border: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: all 0.15s ease;
+}
+
+.btn-accion-liquidar {
+    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+    color: #140d13;
+    font-weight: 800;
+}
+
+.btn-accion-liquidar:hover {
+    filter: brightness(1.1);
+}
+
+.btn-accion-secundaria {
+    background: rgba(255, 255, 255, 0.07);
+    color: #e2e8f0;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.btn-accion-secundaria:hover {
+    background: rgba(255, 255, 255, 0.14);
+}
+
+/* Tabs de Cobro en Modal */
+.tabs-tipo-cobro {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 16px;
+    background: rgba(20, 13, 19, 0.8);
+    padding: 5px;
+    border-radius: 12px;
+    border: 1px solid rgba(225, 29, 72, 0.2);
+}
+
+.tab-tipo-cobro {
+    background: transparent;
+    color: var(--texto-secundario);
+    border: none;
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+}
+
+.tab-tipo-cobro.activo {
+    background: var(--color-primario);
+    color: #ffffff;
+    box-shadow: 0 2px 10px rgba(225, 29, 72, 0.4);
+}
+
+.campos-grid-apartado {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.campo-full {
+    grid-column: 1 / -1;
+}
+
+.requerido {
+    color: #f43f5e;
+}
+
+.textarea-apartado {
+    resize: none;
+    font-family: inherit;
+}
+
+.caja-calculo-apartado {
+    background: rgba(20, 13, 19, 0.9);
+    border: 1.5px solid rgba(245, 158, 11, 0.35);
+    border-radius: 14px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+}
+
+.cabecera-calculo-anticipo {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.cabecera-calculo-anticipo label {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.chips-anticipo-sugerido {
+    display: flex;
+    gap: 6px;
+}
+
+.chip-anticipo {
+    background: rgba(245, 158, 11, 0.15);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    color: #f59e0b;
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.chip-anticipo:hover {
+    background: #f59e0b;
+    color: #140d13;
+}
+
+.fila-desglose-apartado {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.12);
+    font-size: 13px;
+    color: #cbd5e1;
+}
+
+.resaltado-saldo-restante {
+    font-size: 14px;
+    font-weight: 800;
+}
+
+.texto-dorado {
+    color: var(--color-dorado) !important;
+}
+
+.btn-confirmar-apartado {
+    background: linear-gradient(135deg, #e11d48 0%, #be123c 100%) !important;
+}
+
+/* Modal Liquidación */
+.resumen-liquidar-caja {
+    background: rgba(20, 13, 19, 0.85);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    border-radius: 12px;
+    padding: 12px 16px;
+    margin-bottom: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.fila-resumen-liquidar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13.5px;
+    color: #cbd5e1;
+}
+
+.fila-resumen-liquidar.saldo-destacado {
+    margin-top: 4px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    font-size: 16px;
+    font-weight: 800;
+}
+
+.campo-check-entrega {
+    margin-top: 12px;
+    margin-bottom: 8px;
+}
+
+.label-check-entrega {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #e2e8f0;
+    cursor: pointer;
+}
+
+.label-check-entrega input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--color-primario);
+    cursor: pointer;
+}
+
+/* Modal Detalle */
+.modal-detalle-tamano {
+    max-width: 680px !important;
+}
+
+.contenido-detalle-pedido-scroll {
+    max-height: 60vh;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-right: 6px;
+}
+
+.bloque-info-cliente {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    background: rgba(20, 13, 19, 0.7);
+    border-radius: 10px;
+    padding: 12px;
+    font-size: 13px;
+}
+
+.texto-dedicatoria-cita {
+    font-style: italic;
+    color: #fbcfe8;
+    background: rgba(225, 29, 72, 0.1);
+    border-left: 3px solid var(--color-primario);
+    border-radius: 0 8px 8px 0;
+    padding: 8px 12px;
+    margin: 4px 0 0 0;
+    font-size: 13px;
+}
+
+.resumen-totales-detalle {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: rgba(20, 13, 19, 0.9);
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-size: 14px;
+}
+
+.saldo-destacado-detalle {
+    font-size: 16px;
+}
+
+.modal-acciones-detalle {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 14px;
+}
+
 
 

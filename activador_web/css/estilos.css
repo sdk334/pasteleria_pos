@@ -1,30 +1,30 @@
 /* ====================================================
-   ESTILOS PREMIUM — GENERADOR DE LICENCIAS ROSTICERÍA POS
-   Diseño Moderno Dark Mode con Acentos Ámbar / Dorado
+   ESTILOS PREMIUM — GENERADOR DE LICENCIAS PASTELERÍA POS
+   Diseño Moderno Dark Mode con Acentos Frambuesa / Cacao
    ==================================================== */
 
 :root {
-    --bg-principal: #0b0f19;
-    --bg-superficie: #131b2e;
-    --bg-tarjeta: rgba(23, 33, 54, 0.75);
-    --bg-tarjeta-hover: rgba(30, 43, 70, 0.85);
-    --borde-tarjeta: rgba(255, 255, 255, 0.08);
-    --borde-brillo: rgba(245, 158, 11, 0.35);
+    --bg-principal: #140d13;
+    --bg-superficie: #1e131c;
+    --bg-tarjeta: rgba(30, 19, 28, 0.85);
+    --bg-tarjeta-hover: rgba(42, 27, 40, 0.9);
+    --borde-tarjeta: rgba(225, 29, 72, 0.15);
+    --borde-brillo: rgba(225, 29, 72, 0.35);
 
-    --primario: #f59e0b;
-    --primario-hover: #fbbf24;
-    --primario-oscuro: #b45309;
-    --acento-glow: rgba(245, 158, 11, 0.25);
+    --primario: #e11d48;
+    --primario-hover: #f43f5e;
+    --primario-oscuro: #9f1239;
+    --acento-glow: rgba(225, 29, 72, 0.3);
 
-    --texto-principal: #f8fafc;
-    --texto-secundario: #94a3b8;
-    --texto-apagado: #64748b;
+    --texto-principal: #fff7fa;
+    --texto-secundario: #fbcfe8;
+    --texto-apagado: #a7889e;
 
     --color-exito: #10b981;
     --color-exito-bg: rgba(16, 185, 129, 0.12);
-    --color-error: #ef4444;
-    --color-error-bg: rgba(239, 68, 68, 0.12);
-    --color-info: #38bdf8;
+    --color-error: #f43f5e;
+    --color-error-bg: rgba(244, 63, 94, 0.12);
+    --color-info: #ec4899;
 
     --fuente-base: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     --fuente-mono: 'Consolas', 'Courier New', monospace;
@@ -32,7 +32,7 @@
     --radio-sm: 8px;
     --radio-md: 14px;
     --radio-lg: 20px;
-    --sombra-tarjeta: 0 10px 30px -5px rgba(0, 0, 0, 0.5), 0 0 1px 1px rgba(255, 255, 255, 0.05);
+    --sombra-tarjeta: 0 10px 30px -5px rgba(0, 0, 0, 0.5), 0 0 1px 1px rgba(225, 29, 72, 0.1);
     --sombra-glow: 0 0 25px var(--acento-glow);
 }
 

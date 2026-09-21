@@ -12,7 +12,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     configurarEventosInactividad();
     inicializarSelectorCategorias();
     configurarInputsActivacion();
-    const cachedLogo = localStorage.getItem('rosticeria_pos_logo');
+    const cachedLogo = localStorage.getItem('pasteleria_pos_logo') || localStorage.getItem('rosticeria_pos_logo');
     if (cachedLogo) {
         aplicarLogoLogin(cachedLogo);
     }
@@ -928,6 +928,30 @@ function abrirModalCobro() {
     montoNuevoComenzado = false;
     document.getElementById('txt-monto-recibido').value = total.toFixed(2);
     calcularCambio();
+
+    // Inicializar campos de Apartado con Anticipo
+    alternarTipoCobro('INMEDIATO');
+    const inputFechaEntrega = document.getElementById('txt-apartado-fecha-entrega');
+    if (inputFechaEntrega) {
+        const entregaSugerida = new Date(Date.now() + 4 * 3600 * 1000);
+        const yyyy = entregaSugerida.getFullYear();
+        const mm = String(entregaSugerida.getMonth() + 1).padStart(2, '0');
+        const dd = String(entregaSugerida.getDate()).padStart(2, '0');
+        const hh = String(entregaSugerida.getHours()).padStart(2, '0');
+        inputFechaEntrega.value = `${yyyy}-${mm}-${dd}T${hh}:00`;
+    }
+
+    const c50 = document.getElementById('txt-chip-50');
+    const c30 = document.getElementById('txt-chip-30');
+    if (c50) c50.textContent = Math.round(total * 0.5);
+    if (c30) c30.textContent = Math.round(total * 0.3);
+
+    const inputAnticipo = document.getElementById('txt-apartado-monto-anticipo');
+    if (inputAnticipo) {
+        inputAnticipo.value = (total * 0.5).toFixed(2);
+    }
+    calcularSaldoApartado();
+
     document.getElementById('modal-cobro').classList.remove('oculto');
 }
 
@@ -1208,6 +1232,7 @@ function navegarA(vistaId) {
         seccion.classList.add('activa');
     }
 
+    if (vistaId === 'pedidos') cargarPedidos();
     if (vistaId === 'corte') cargarListaTurnosCorte();
     if (vistaId === 'catalogo') cargarTablaCatalogoAdmin();
     if (vistaId === 'usuarios') cargarTablaUsuariosAdmin();
@@ -2413,19 +2438,25 @@ let logoPendienteGuardar = null;
 
 function aplicarLogoLogin(logoDataUrl) {
     const elImg = document.getElementById('img-logo-login');
-    const elIcono = document.getElementById('icono-pollo-login');
+    const elIcono = document.getElementById('icono-pollo-login') || document.getElementById('icono-pasteleria-login');
     if (!elImg || !elIcono) return;
 
     if (logoDataUrl && typeof logoDataUrl === 'string' && logoDataUrl.trim().length > 0) {
         elImg.src = logoDataUrl;
         elImg.classList.remove('oculto');
         elIcono.classList.add('oculto');
-        try { localStorage.setItem('rosticeria_pos_logo', logoDataUrl); } catch (e) {}
+        try { 
+            localStorage.setItem('pasteleria_pos_logo', logoDataUrl); 
+            localStorage.setItem('rosticeria_pos_logo', logoDataUrl);
+        } catch (e) {}
     } else {
         elImg.src = '';
         elImg.classList.add('oculto');
         elIcono.classList.remove('oculto');
-        try { localStorage.removeItem('rosticeria_pos_logo'); } catch (e) {}
+        try { 
+            localStorage.removeItem('pasteleria_pos_logo'); 
+            localStorage.removeItem('rosticeria_pos_logo'); 
+        } catch (e) {}
     }
 }
 
@@ -3670,6 +3701,568 @@ async function eliminarCategoriaAdmin(id, nombre) {
     }
 }
 window.eliminarCategoriaAdmin = eliminarCategoriaAdmin;
+
+// ====================================================
+// MÓDULO DE PEDIDOS CON ANTICIPO Y APARTADOS (PASTELERÍA)
+// ====================================================
+
+let filtroPedidosActivo = 'HOY';
+let tipoCobroModal = 'INMEDIATO'; // 'INMEDIATO' o 'APARTADO'
+let metodoPagoApartadoSeleccionado = 'EFECTIVO';
+let metodoPagoLiquidacionSeleccionado = 'EFECTIVO';
+let pedidoParaLiquidarActual = null;
+
+function alternarTipoCobro(tipo) {
+    tipoCobroModal = tipo;
+    const tabInm = document.getElementById('tab-cobro-inmediato');
+    const tabApa = document.getElementById('tab-cobro-apartado');
+    const secInm = document.getElementById('seccion-cobro-inmediato');
+    const secApa = document.getElementById('seccion-cobro-apartado');
+
+    if (tipo === 'APARTADO') {
+        if (tabInm) tabInm.classList.remove('activo');
+        if (tabApa) tabApa.classList.add('activo');
+        if (secInm) secInm.classList.add('oculto');
+        if (secApa) secApa.classList.remove('oculto');
+
+        // Inicializar cálculos de apartado
+        const total = Estado.obtenerTotalCarrito();
+        const inputAnticipo = document.getElementById('txt-apartado-monto-anticipo');
+        if (inputAnticipo && (!inputAnticipo.value || parseFloat(inputAnticipo.value) <= 0)) {
+            inputAnticipo.value = (total * 0.5).toFixed(2);
+        }
+        calcularSaldoApartado();
+        seleccionarMetodoPagoApartado('EFECTIVO');
+    } else {
+        if (tabInm) tabInm.classList.add('activo');
+        if (tabApa) tabApa.classList.remove('activo');
+        if (secInm) secInm.classList.remove('oculto');
+        if (secApa) secApa.classList.add('oculto');
+    }
+}
+window.alternarTipoCobro = alternarTipoCobro;
+
+function fijarPorcentajeAnticipo(pct) {
+    const total = Estado.obtenerTotalCarrito();
+    const monto = Math.round(total * pct);
+    const inputAnticipo = document.getElementById('txt-apartado-monto-anticipo');
+    if (inputAnticipo) {
+        inputAnticipo.value = monto.toFixed(2);
+        calcularSaldoApartado();
+    }
+}
+window.fijarPorcentajeAnticipo = fijarPorcentajeAnticipo;
+
+function calcularSaldoApartado() {
+    const total = Estado.obtenerTotalCarrito();
+    const inputAnticipo = document.getElementById('txt-apartado-monto-anticipo');
+    const anticipo = Math.max(0, parseFloat(inputAnticipo?.value) || 0);
+    const saldo = Math.max(0, total - anticipo);
+
+    const lblTotal = document.getElementById('lbl-apartado-total');
+    const lblAnticipo = document.getElementById('lbl-apartado-anticipo');
+    const lblSaldo = document.getElementById('lbl-apartado-saldo');
+
+    if (lblTotal) lblTotal.textContent = `$${total.toFixed(2)}`;
+    if (lblAnticipo) lblAnticipo.textContent = `$${anticipo.toFixed(2)}`;
+    if (lblSaldo) lblSaldo.textContent = `$${saldo.toFixed(2)}`;
+
+    calcularCambioApartado();
+}
+window.calcularSaldoApartado = calcularSaldoApartado;
+
+function seleccionarMetodoPagoApartado(metodo) {
+    metodoPagoApartadoSeleccionado = metodo;
+    ['efectivo', 'tarjeta', 'transf'].forEach(m => {
+        const btn = document.getElementById(`btn-apartado-${m}`);
+        if (btn) btn.classList.remove('activo');
+    });
+
+    const mapping = { 'EFECTIVO': 'efectivo', 'TARJETA': 'tarjeta', 'TRANSFERENCIA': 'transf' };
+    const btnAct = document.getElementById(`btn-apartado-${mapping[metodo]}`);
+    if (btnAct) btnAct.classList.add('activo');
+
+    const secEf = document.getElementById('seccion-efectivo-apartado');
+    if (secEf) {
+        if (metodo === 'EFECTIVO') {
+            secEf.classList.remove('oculto');
+            const anticipo = parseFloat(document.getElementById('txt-apartado-monto-anticipo')?.value) || 0;
+            const inputRecibido = document.getElementById('txt-apartado-recibido');
+            if (inputRecibido) inputRecibido.value = anticipo.toFixed(2);
+            calcularCambioApartado();
+        } else {
+            secEf.classList.add('oculto');
+        }
+    }
+}
+window.seleccionarMetodoPagoApartado = seleccionarMetodoPagoApartado;
+
+function calcularCambioApartado() {
+    const anticipo = parseFloat(document.getElementById('txt-apartado-monto-anticipo')?.value) || 0;
+    const recibido = parseFloat(document.getElementById('txt-apartado-recibido')?.value) || anticipo;
+    const cambio = Math.max(0, recibido - anticipo);
+    const lblCambio = document.getElementById('lbl-apartado-cambio');
+    if (lblCambio) lblCambio.textContent = `$${cambio.toFixed(2)}`;
+}
+window.calcularCambioApartado = calcularCambioApartado;
+
+async function guardarApartadoConAnticipo() {
+    const total = Estado.obtenerTotalCarrito();
+    if (total <= 0 || Estado.carrito.length === 0) {
+        mostrarNotificacion('El carrito está vacío.', 'alerta');
+        return;
+    }
+
+    const clienteNombre = (document.getElementById('txt-apartado-cliente')?.value || '').trim();
+    const clienteTelefono = (document.getElementById('txt-apartado-telefono')?.value || '').trim();
+    const fechaEntrega = (document.getElementById('txt-apartado-fecha-entrega')?.value || '').trim();
+    const notas = (document.getElementById('txt-apartado-notas')?.value || '').trim();
+    const anticipo = parseFloat(document.getElementById('txt-apartado-monto-anticipo')?.value) || 0;
+
+    if (!clienteNombre) {
+        mostrarNotificacion('Por favor ingrese el nombre del cliente.', 'alerta');
+        document.getElementById('txt-apartado-cliente')?.focus();
+        return;
+    }
+    if (!clienteTelefono) {
+        mostrarNotificacion('Por favor ingrese el teléfono o WhatsApp del cliente.', 'alerta');
+        document.getElementById('txt-apartado-telefono')?.focus();
+        return;
+    }
+    if (!fechaEntrega) {
+        mostrarNotificacion('Por favor seleccione la fecha y hora de entrega prometida.', 'alerta');
+        document.getElementById('txt-apartado-fecha-entrega')?.focus();
+        return;
+    }
+
+    const fechaObj = new Date(fechaEntrega);
+    const fechaEntregaFormateada = isNaN(fechaObj.getTime()) ? fechaEntrega : 
+        `${fechaObj.getFullYear()}-${String(fechaObj.getMonth()+1).padStart(2,'0')}-${String(fechaObj.getDate()).padStart(2,'0')} ${String(fechaObj.getHours()).padStart(2,'0')}:${String(fechaObj.getMinutes()).padStart(2,'0')}`;
+
+    const itemsPayload = Estado.carrito.map(item => ({
+        productoId: item.id,
+        nombre: item.nombre,
+        cantidad: item.cantidad,
+        precioUnitario: item.precio,
+        subtotal: item.subtotal,
+        notas: item.notas || ''
+    }));
+
+    const payload = {
+        clienteNombre,
+        clienteTelefono,
+        fechaEntrega: fechaEntregaFormateada,
+        notas,
+        total,
+        montoAnticipo: anticipo,
+        metodoPagoAnticipo: metodoPagoApartadoSeleccionado,
+        items: itemsPayload
+    };
+
+    const btn = document.getElementById('btn-confirmar-apartado');
+    if (btn) btn.disabled = true;
+
+    try {
+        const res = await Puente.invocar('crearPedidoAnticipo', JSON.stringify(payload));
+        if (res && res.exito) {
+            mostrarNotificacion(res.mensaje || '¡Apartado registrado con éxito!', 'exito');
+            cerrarModales();
+            vaciarCarrito();
+            if (Estado.vistaActual === 'pedidos') {
+                cargarPedidos();
+            }
+        } else {
+            mostrarNotificacion((res && res.mensaje) || 'No se pudo guardar el apartado.', 'error');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al registrar apartado: ' + (e.message || e), 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+window.guardarApartadoConAnticipo = guardarApartadoConAnticipo;
+
+// ----------------------------------------------------
+// GESTIÓN Y CONSULTA DE PEDIDOS EN VISTA 'pedidos'
+// ----------------------------------------------------
+let pedidosCargados = [];
+
+async function cargarPedidos(filtro = filtroPedidosActivo, busqueda = '') {
+    filtroPedidosActivo = filtro;
+    const txtBusq = busqueda || (document.getElementById('txt-buscar-pedidos')?.value || '').trim();
+
+    try {
+        const res = await Puente.invocar('obtenerPedidos', filtro, txtBusq);
+        const lista = Array.isArray(res) ? res : (typeof res === 'string' ? JSON.parse(res) : []);
+        pedidosCargados = lista;
+        renderizarTarjetasPedidos(lista);
+        actualizarContadoresFiltros();
+    } catch (e) {
+        console.error('Error al cargar pedidos:', e);
+        mostrarNotificacion('Error al cargar lista de pedidos: ' + (e.message || e), 'error');
+    }
+}
+window.cargarPedidos = cargarPedidos;
+
+function cambiarFiltroPedidos(nuevoFiltro) {
+    filtroPedidosActivo = nuevoFiltro;
+    document.querySelectorAll('.filtro-pedido-pill').forEach(btn => {
+        btn.classList.toggle('activa', btn.getAttribute('data-filtro') === nuevoFiltro);
+    });
+    cargarPedidos(nuevoFiltro);
+}
+window.cambiarFiltroPedidos = cambiarFiltroPedidos;
+
+function filtrarPedidos() {
+    const busq = (document.getElementById('txt-buscar-pedidos')?.value || '').trim();
+    cargarPedidos(filtroPedidosActivo, busq);
+}
+window.filtrarPedidos = filtrarPedidos;
+
+function limpiarBusquedaPedidos() {
+    const input = document.getElementById('txt-buscar-pedidos');
+    if (input) input.value = '';
+    cargarPedidos(filtroPedidosActivo, '');
+}
+window.limpiarBusquedaPedidos = limpiarBusquedaPedidos;
+
+function renderizarTarjetasPedidos(pedidos) {
+    const grid = document.getElementById('grid-tarjetas-pedidos');
+    if (!grid) return;
+
+    grid.innerHTML = '';
+
+    if (!pedidos || pedidos.length === 0) {
+        grid.innerHTML = `
+            <div style="grid-column: 1 / -1; text-align: center; padding: 48px 16px; color: var(--texto-secundario);">
+                <div style="font-size: 48px; margin-bottom: 12px;">🎂</div>
+                <h3 style="color: var(--texto-principal); font-size: 18px; margin-bottom: 6px;">No se encontraron pedidos</h3>
+                <p style="font-size: 14px; max-width: 400px; margin: 0 auto;">No hay encargos registrados con el filtro actual ("${filtroPedidosActivo}").</p>
+            </div>
+        `;
+        return;
+    }
+
+    const hoyStr = new Date().toISOString().slice(0, 10);
+
+    pedidos.forEach(p => {
+        const esHoy = (p.fechaEntrega || '').startsWith(hoyStr);
+        const card = document.createElement('div');
+        card.className = `tarjeta-pedido ${esHoy ? 'es-hoy' : ''}`;
+
+        const estadoClase = `estado-${(p.estado || 'pendiente').toLowerCase()}`;
+
+        card.innerHTML = `
+            <div class="tarjeta-pedido-cabecera">
+                <span class="badge-folio-pedido">#PED-${p.folio}</span>
+                <span class="badge-estado-pedido ${estadoClase}">${p.estado}</span>
+            </div>
+
+            <div class="tarjeta-pedido-cliente">
+                <span>👤 ${p.clienteNombre}</span>
+                ${p.clienteTelefono ? `<span class="tarjeta-pedido-tel">📞 ${p.clienteTelefono}</span>` : ''}
+            </div>
+
+            <div class="tarjeta-pedido-entrega">
+                <span>🗓️ Entrega: <strong>${p.fechaEntrega}</strong> ${esHoy ? '⭐ (HOY)' : ''}</span>
+            </div>
+
+            ${p.notas ? `<p class="tarjeta-pedido-dedicatoria">✍️ "${p.notas}"</p>` : ''}
+
+            <div class="tarjeta-pedido-items-lista">
+                <strong>🍰 Artículos (${p.cantItems || 1}):</strong> ${p.resumenItems || '--'}
+            </div>
+
+            <div class="tarjeta-pedido-totales-caja">
+                <div class="totales-col-detalle">
+                    <span>Total: $${Number(p.total).toFixed(2)}</span>
+                    <span style="color: #34d399;">Anticipo: $${Number(p.anticipoAcumulado).toFixed(2)}</span>
+                </div>
+                <div class="totales-col-saldo">
+                    <span class="etiqueta-saldo-card">Saldo Pendiente:</span>
+                    <div class="monto-saldo-card ${Number(p.saldoPendiente) > 0 ? '' : 'texto-verde'}">
+                        $${Number(p.saldoPendiente).toFixed(2)}
+                    </div>
+                </div>
+            </div>
+
+            <div class="tarjeta-pedido-acciones">
+                ${Number(p.saldoPendiente) > 0.01 && p.estado !== 'CANCELADO' ? `
+                    <button type="button" class="btn-accion-pedido btn-accion-liquidar" onclick="abrirModalLiquidarPedido(${p.id})">
+                        💰 Cobrar Saldo
+                    </button>
+                ` : ''}
+                ${p.estado === 'PENDIENTE' || p.estado === 'LIQUIDADO' ? `
+                    <button type="button" class="btn-accion-pedido btn-accion-secundaria" onclick="marcarEstadoRapido(${p.id}, 'LISTO')">
+                        ✨ En Vitrina
+                    </button>
+                ` : ''}
+                ${p.estado === 'LISTO' || (p.estado === 'LIQUIDADO' && Number(p.saldoPendiente) <= 0.01) ? `
+                    <button type="button" class="btn-accion-pedido btn-accion-secundaria" onclick="marcarEstadoRapido(${p.id}, 'ENTREGADO')">
+                        📦 Entregado
+                    </button>
+                ` : ''}
+                <button type="button" class="btn-accion-pedido btn-accion-secundaria" onclick="abrirModalDetallePedido(${p.id})" title="Ver detalle completo y pagos">
+                    🔍 Detalle
+                </button>
+                <button type="button" class="btn-accion-pedido btn-accion-secundaria" onclick="reimprimirTicketPedidoActual(${p.id})" title="Reimprimir ticket de pedido">
+                    🖨️ Ticket
+                </button>
+            </div>
+        `;
+        grid.appendChild(card);
+    });
+}
+
+function actualizarContadoresFiltros() {
+    const hoyStr = new Date().toISOString().slice(0, 10);
+    const cantHoy = pedidosCargados.filter(p => (p.fechaEntrega || '').startsWith(hoyStr)).length;
+    const cantPendientes = pedidosCargados.filter(p => Number(p.saldoPendiente) > 0.01 && p.estado !== 'CANCELADO').length;
+
+    const bHoy = document.getElementById('badge-cant-hoy');
+    const bPend = document.getElementById('badge-cant-pendientes');
+    if (bHoy) bHoy.textContent = cantHoy;
+    if (bPend) bPend.textContent = cantPendientes;
+}
+
+// ----------------------------------------------------
+// MODAL LIQUIDAR SALDO DE PEDIDO
+// ----------------------------------------------------
+async function abrirModalLiquidarPedido(pedidoId) {
+    if (!Estado.turno || !Estado.turno.existe) {
+        mostrarNotificacion('Debe abrir un turno de caja para cobrar el saldo del pedido.', 'alerta');
+        mostrarModalAperturaTurno();
+        return;
+    }
+
+    try {
+        const raw = await Puente.invocar('obtenerDetallePedido', pedidoId);
+        const res = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!res || !res.exito || !res.pedido) {
+            mostrarNotificacion('No se pudo cargar la información del pedido.', 'error');
+            return;
+        }
+
+        const ped = res.pedido;
+        pedidoParaLiquidarActual = ped;
+
+        document.getElementById('titulo-liquidar-pedido').textContent = `Cobrar Saldo #PED-${ped.folio}`;
+        document.getElementById('subtitulo-liquidar-cliente').textContent = `Cliente: ${ped.clienteNombre} · Tel: ${ped.clienteTelefono || '--'}`;
+
+        document.getElementById('lbl-liq-total').textContent = `$${Number(ped.total).toFixed(2)}`;
+        document.getElementById('lbl-liq-anticipo').textContent = `$${Number(ped.anticipoAcumulado).toFixed(2)}`;
+        document.getElementById('lbl-liq-saldo').textContent = `$${Number(ped.saldoPendiente).toFixed(2)}`;
+
+        const inputCobrar = document.getElementById('txt-liq-monto-cobrar');
+        if (inputCobrar) inputCobrar.value = Number(ped.saldoPendiente).toFixed(2);
+
+        seleccionarMetodoPagoLiquidacion('EFECTIVO');
+        calcularCambioLiquidacion();
+
+        document.getElementById('modal-liquidar-pedido').classList.remove('oculto');
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al abrir cobro de pedido: ' + (e.message || e), 'error');
+    }
+}
+window.abrirModalLiquidarPedido = abrirModalLiquidarPedido;
+
+function seleccionarMetodoPagoLiquidacion(metodo) {
+    metodoPagoLiquidacionSeleccionado = metodo;
+    ['efectivo', 'tarjeta', 'transf'].forEach(m => {
+        const btn = document.getElementById(`btn-liq-pago-${m}`);
+        if (btn) btn.classList.remove('activo');
+    });
+
+    const mapping = { 'EFECTIVO': 'efectivo', 'TARJETA': 'tarjeta', 'TRANSFERENCIA': 'transf' };
+    const btnAct = document.getElementById(`btn-liq-pago-${mapping[metodo]}`);
+    if (btnAct) btnAct.classList.add('activo');
+
+    const secEf = document.getElementById('seccion-liq-efectivo');
+    if (secEf) {
+        if (metodo === 'EFECTIVO') {
+            secEf.classList.remove('oculto');
+            const cobrar = parseFloat(document.getElementById('txt-liq-monto-cobrar')?.value) || 0;
+            const inputRecibido = document.getElementById('txt-liq-recibido');
+            if (inputRecibido) inputRecibido.value = cobrar.toFixed(2);
+            calcularCambioLiquidacion();
+        } else {
+            secEf.classList.add('oculto');
+        }
+    }
+}
+window.seleccionarMetodoPagoLiquidacion = seleccionarMetodoPagoLiquidacion;
+
+function calcularCambioLiquidacion() {
+    const cobrar = parseFloat(document.getElementById('txt-liq-monto-cobrar')?.value) || 0;
+    const recibido = parseFloat(document.getElementById('txt-liq-recibido')?.value) || cobrar;
+    const cambio = Math.max(0, recibido - cobrar);
+    const lblCambio = document.getElementById('lbl-liq-cambio');
+    if (lblCambio) lblCambio.textContent = `$${cambio.toFixed(2)}`;
+}
+window.calcularCambioLiquidacion = calcularCambioLiquidacion;
+
+async function confirmarLiquidacionPedido() {
+    if (!pedidoParaLiquidarActual) return;
+
+    const monto = parseFloat(document.getElementById('txt-liq-monto-cobrar')?.value) || 0;
+    if (monto <= 0) {
+        mostrarNotificacion('El monto a cobrar debe ser mayor a 0.', 'alerta');
+        return;
+    }
+
+    const marcarEntregado = document.getElementById('chk-liq-marcar-entregado')?.checked ?? true;
+
+    const payload = {
+        pedidoId: pedidoParaLiquidarActual.id,
+        monto: monto,
+        metodoPago: metodoPagoLiquidacionSeleccionado,
+        marcarEntregado: marcarEntregado,
+        notas: 'Cobro de saldo / entrega'
+    };
+
+    const btn = document.getElementById('btn-confirmar-liquidacion');
+    if (btn) btn.disabled = true;
+
+    try {
+        const res = await Puente.invocar('liquidarPedido', JSON.stringify(payload));
+        if (res && res.exito) {
+            mostrarNotificacion(res.mensaje || 'Pago registrado exitosamente.', 'exito');
+            cerrarModales();
+            cargarPedidos();
+        } else {
+            mostrarNotificacion((res && res.mensaje) || 'No se pudo registrar el pago.', 'error');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al liquidar pedido: ' + (e.message || e), 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+window.confirmarLiquidacionPedido = confirmarLiquidacionPedido;
+
+// ----------------------------------------------------
+// DETALLE COMPLETO Y ACCIONES RÁPIDAS
+// ----------------------------------------------------
+async function abrirModalDetallePedido(pedidoId) {
+    try {
+        const raw = await Puente.invocar('obtenerDetallePedido', pedidoId);
+        const res = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!res || !res.exito || !res.pedido) {
+            mostrarNotificacion('No se pudo cargar el detalle del pedido.', 'error');
+            return;
+        }
+
+        const ped = res.pedido;
+        document.getElementById('det-pedido-folio').textContent = `Pedido #PED-${ped.folio}`;
+        const badge = document.getElementById('det-pedido-badge-estado');
+        if (badge) {
+            badge.textContent = ped.estado;
+            badge.className = `badge-estado-pedido estado-${(ped.estado || 'pendiente').toLowerCase()}`;
+        }
+
+        document.getElementById('det-cliente-nombre').textContent = ped.clienteNombre;
+        document.getElementById('det-cliente-telefono').textContent = ped.clienteTelefono || '--';
+        document.getElementById('det-fecha-entrega').textContent = ped.fechaEntrega;
+        document.getElementById('det-cajero-nombre').textContent = ped.cajero || '--';
+        document.getElementById('det-fecha-creacion').textContent = ped.fechaCreacion;
+
+        const contenedorNotas = document.getElementById('det-contenedor-notas');
+        const txtNotas = document.getElementById('det-texto-notas');
+        if (ped.notas) {
+            if (contenedorNotas) contenedorNotas.style.display = 'block';
+            if (txtNotas) txtNotas.textContent = ped.notas;
+        } else {
+            if (contenedorNotas) contenedorNotas.style.display = 'none';
+        }
+
+        // Tabla items
+        const bodyItems = document.getElementById('det-tabla-items-body');
+        if (bodyItems) {
+            bodyItems.innerHTML = (ped.items || []).map(i => `
+                <tr>
+                    <td>${i.cantidad}</td>
+                    <td><strong>${i.nombre}</strong> ${i.notas ? `<br><small style="color: var(--texto-secundario);">* ${i.notas}</small>` : ''}</td>
+                    <td>$${Number(i.precioUnitario).toFixed(2)}</td>
+                    <td>$${Number(i.subtotal).toFixed(2)}</td>
+                </tr>
+            `).join('') || '<tr><td colspan="4" style="text-align:center;">Sin artículos</td></tr>';
+        }
+
+        // Tabla pagos
+        const bodyPagos = document.getElementById('det-tabla-pagos-body');
+        if (bodyPagos) {
+            bodyPagos.innerHTML = (ped.pagos || []).map(pg => `
+                <tr>
+                    <td>${pg.fecha}</td>
+                    <td><span class="badge-estado-pedido ${pg.tipoPago === 'ANTICIPO' ? 'estado-pendiente' : 'estado-liquidado'}">${pg.tipoPago}</span></td>
+                    <td>${pg.metodoPago}</td>
+                    <td>${pg.cajero || '--'}</td>
+                    <td><strong>$${Number(pg.monto).toFixed(2)}</strong></td>
+                </tr>
+            `).join('') || '<tr><td colspan="5" style="text-align:center;">Sin pagos registrados</td></tr>';
+        }
+
+        document.getElementById('det-total-monto').textContent = `$${Number(ped.total).toFixed(2)}`;
+        document.getElementById('det-anticipo-monto').textContent = `$${Number(ped.anticipoAcumulado).toFixed(2)}`;
+        document.getElementById('det-saldo-monto').textContent = `$${Number(ped.saldoPendiente).toFixed(2)}`;
+
+        const contAcciones = document.getElementById('det-acciones-pedido');
+        if (contAcciones) {
+            contAcciones.innerHTML = `
+                <button type="button" class="btn-cancelar" onclick="cerrarModales()">Cerrar</button>
+                <button type="button" class="btn-accion-pedido btn-accion-secundaria" onclick="reimprimirTicketPedidoActual(${ped.id})">
+                    🖨️ Reimprimir Ticket
+                </button>
+                ${Number(ped.saldoPendiente) > 0.01 && ped.estado !== 'CANCELADO' ? `
+                    <button type="button" class="btn-accion-pedido btn-accion-liquidar" onclick="cerrarModales(); abrirModalLiquidarPedido(${ped.id});">
+                        💰 Cobrar Saldo
+                    </button>
+                ` : ''}
+            `;
+        }
+
+        document.getElementById('modal-detalle-pedido').classList.remove('oculto');
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al cargar detalle: ' + (e.message || e), 'error');
+    }
+}
+window.abrirModalDetallePedido = abrirModalDetallePedido;
+
+async function marcarEstadoRapido(pedidoId, nuevoEstado) {
+    try {
+        const res = await Puente.invocar('cambiarEstadoPedido', pedidoId, nuevoEstado);
+        if (res && res.exito) {
+            mostrarNotificacion(res.mensaje || `Estado cambiado a ${nuevoEstado}.`, 'exito');
+            cargarPedidos();
+        } else {
+            mostrarNotificacion((res && res.mensaje) || 'No se pudo cambiar el estado.', 'error');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al actualizar estado: ' + (e.message || e), 'error');
+    }
+}
+window.marcarEstadoRapido = marcarEstadoRapido;
+
+async function reimprimirTicketPedidoActual(pedidoId) {
+    try {
+        mostrarNotificacion('Enviando ticket de pedido a impresión...', 'info');
+        const res = await Puente.invocar('reimprimirTicketPedido', pedidoId);
+        if (res && res.exito) {
+            mostrarNotificacion('Ticket de pedido impreso con éxito.', 'exito');
+        } else {
+            mostrarNotificacion((res && res.mensaje) || 'No se pudo imprimir el ticket.', 'alerta');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al imprimir ticket: ' + (e.message || e), 'error');
+    }
+}
+window.reimprimirTicketPedidoActual = reimprimirTicketPedidoActual;
 
 
 

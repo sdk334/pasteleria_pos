@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableDelayedExpansion
 chcp 65001 >nul
-title Rosticeria POS - Compilar e Instalar APK en Dispositivo
+title Pasteleria POS - Compilar e Instalar APK en Dispositivo
 
 echo ======================================================================
-echo          ROSTICERIA POS - INSTALADOR EN DISPOSITIVO ANDROID
+echo          PASTELERIA POS - INSTALADOR EN DISPOSITIVO ANDROID
 echo ======================================================================
 echo.
 
@@ -18,7 +18,7 @@ if exist "%SCRIPT_DIR%\android\build.gradle.kts" (
     set "ANDROID_DIR=%SCRIPT_DIR%"
 ) else (
     echo [ERROR] No se encontro la carpeta del proyecto Android.
-    echo Asegurate de ejecutar este script dentro del proyecto Rosticeria POS.
+    echo Asegurate de ejecutar este script dentro del proyecto Pasteleria POS.
     echo.
     pause
     exit /b 1
@@ -220,7 +220,7 @@ echo.
 
 REM 5. Compilar APK con Gradle
 echo ======================================================================
-echo [FASE 1/2] COMPILANDO APK DE ROSTICERIA POS...
+echo [FASE 1/2] COMPILANDO APK DE PASTELERIA POS...
 echo ======================================================================
 echo Proyecto: "!ANDROID_DIR!"
 echo.
@@ -294,14 +294,14 @@ echo ======================================================================
 echo.
 
 REM 7. Preguntar si desea abrir la aplicacion
-set /p "LANZAR=Deseas abrir Rosticeria POS en el dispositivo ahora? (S/N) [S]: "
+set /p "LANZAR=Deseas abrir Pasteleria POS en el dispositivo ahora? (S/N) [S]: "
 if "!LANZAR!"=="" set "LANZAR=S"
 if /i "!LANZAR!"=="S" (
     echo.
     echo Iniciando com.rosticeria.pos/.MainActivity...
     "!ADB_EXE!" -s !TARGET_SERIAL! shell am start -n com.rosticeria.pos/.MainActivity
     echo.
-    echo [OK] Rosticeria POS iniciada en la pantalla de la tablet!
+    echo [OK] Pasteleria POS iniciada en la pantalla de la tablet!
 )
 
 echo.

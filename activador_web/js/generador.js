@@ -176,22 +176,29 @@ const GeneradorLicencias = {
     normalizarHardwareId(hwid) {
         if (!hwid) return '';
         let clean = hwid.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-        if (clean.startsWith('RPOS')) {
+        let prefix = 'PPOS';
+        if (clean.startsWith('PPOS')) {
             clean = clean.substring(4);
+            prefix = 'PPOS';
+        } else if (clean.startsWith('RPOS')) {
+            clean = clean.substring(4);
+            prefix = 'RPOS';
         }
         clean = clean.substring(0, 16);
         const bloques = [];
         for (let i = 0; i < clean.length; i += 4) {
             bloques.push(clean.substring(i, i + 4));
         }
-        return 'RPOS-' + bloques.join('-');
+        return prefix + '-' + bloques.join('-');
     },
 
     generarClave(hwid, tipo, fechaExpStr, claveSecreta = CLAVE_MAESTRA_DEFAULT) {
         const hwidNorm = this.normalizarHardwareId(hwid);
         if (!hwidNorm || hwidNorm.length < 19) {
-            throw new Error("El ID de Hardware debe contener 16 caracteres alfanuméricos válidos (ej: RPOS-ABCD-1234-EF56-7890).");
+            throw new Error("El ID de Hardware debe contener 16 caracteres alfanuméricos válidos (ej: PPOS-ABCD-1234-EF56-7890).");
         }
+
+        const prefix = hwidNorm.startsWith('RPOS') ? 'RPOS' : 'PPOS';
 
         let tagTipo = 'PERM';
         let payload = '';
@@ -216,7 +223,7 @@ const GeneradorLicencias = {
         const b3 = firma16.substring(8, 12);
         const b4 = firma16.substring(12, 16);
 
-        const codigoActivacion = `RPOS-${tagTipo}-${b1}-${b2}-${b3}-${b4}`;
+        const codigoActivacion = `${prefix}-${tagTipo}-${b1}-${b2}-${b3}-${b4}`;
 
         return {
             codigo: codigoActivacion,
@@ -306,15 +313,17 @@ if (typeof document !== 'undefined') {
     inputFechaExp.value = mañana.toISOString().split('T')[0];
 
     inputHwid.addEventListener('input', (e) => {
-        let val = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-        if (val.startsWith('RPOS')) val = val.substring(4);
+        let raw = e.target.value.toUpperCase();
+        let prefix = raw.startsWith('RPOS') ? 'RPOS' : 'PPOS';
+        let val = raw.replace(/[^A-Z0-9]/g, '');
+        if (val.startsWith('PPOS') || val.startsWith('RPOS')) val = val.substring(4);
         val = val.substring(0, 16);
         const partes = [];
         for (let i = 0; i < val.length; i += 4) {
             partes.push(val.substring(i, i + 4));
         }
         if (partes.length > 0 && partes[0] !== '') {
-            e.target.value = 'RPOS-' + partes.join('-');
+            e.target.value = prefix + '-' + partes.join('-');
         }
     });
 

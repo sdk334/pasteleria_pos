@@ -41,6 +41,31 @@ const Puente = {
         if (metodo === 'obtenerProductos') return [];
         if (metodo === 'obtenerTurnoActivo') return { existe: false };
         if (metodo === 'obtenerListaTurnos' || metodo === 'obtenerListaTurnosDia') return [];
+        if (metodo === 'obtenerCorteTurno' || metodo === 'obtenerCorteConsolidadoDia') {
+            return {
+                exito: true,
+                esConsolidado: metodo === 'obtenerCorteConsolidadoDia',
+                cajero: 'Cajero Mock',
+                apertura: '2026-09-19 08:00:00',
+                cierre: 'En curso',
+                estado: 'ABIERTO',
+                montoApertura: 500,
+                ventasEfectivo: 350,
+                ventasTarjeta: 120,
+                ventasTransferencia: 0,
+                totalVentas: 470,
+                totalGastos: 50,
+                cantidadGastos: 1,
+                cantidadVentas: 2,
+                efectivoEsperado: 800,
+                efectivoContado: 800,
+                diferencia: 0,
+                flujoNetoEfectivo: 300
+            };
+        }
+        if (metodo === 'modificarValoresCorte') {
+            return { exito: true, mensaje: 'Valores actualizados (Mock)' };
+        }
         if (metodo === 'obtenerConfiguracion') return { negocio_nombre: 'Rosticería Mock' };
         if (metodo === 'obtenerHardwareId') return 'RPOS-MOCK-1234-ABCD-5678';
         if (metodo === 'obtenerEstadoLicencia') {

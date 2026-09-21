@@ -29,7 +29,7 @@ class BaseDatosHelper(context: Context) : SQLiteOpenHelper(context, NOMBRE_BD, n
             CREATE TABLE IF NOT EXISTS categorias (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 nombre TEXT NOT NULL UNIQUE,
-                icono TEXT DEFAULT '🍗',
+                icono TEXT DEFAULT '',
                 activo INTEGER NOT NULL DEFAULT 1
             )
         """.trimIndent())
@@ -71,6 +71,7 @@ class BaseDatosHelper(context: Context) : SQLiteOpenHelper(context, NOMBRE_BD, n
                 monto_recibido REAL,
                 cambio REAL,
                 anulada INTEGER NOT NULL DEFAULT 0,
+                ticket_impreso INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY(turno_id) REFERENCES turnos(id),
                 FOREIGN KEY(usuario_id) REFERENCES usuarios(id)
             )
@@ -160,14 +161,20 @@ class BaseDatosHelper(context: Context) : SQLiteOpenHelper(context, NOMBRE_BD, n
             // Ya existe la columna
         }
         try {
+            db.execSQL("ALTER TABLE ventas ADD COLUMN ticket_impreso INTEGER NOT NULL DEFAULT 0")
+        } catch (e: Exception) {
+            // Ya existe la columna
+        }
+        try {
             db.execSQL("""
                 CREATE TABLE IF NOT EXISTS categorias (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     nombre TEXT NOT NULL UNIQUE,
-                    icono TEXT DEFAULT '🍗',
+                    icono TEXT DEFAULT '',
                     activo INTEGER NOT NULL DEFAULT 1
                 )
             """.trimIndent())
+            db.execSQL("UPDATE categorias SET icono = ''")
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -183,11 +190,11 @@ class BaseDatosHelper(context: Context) : SQLiteOpenHelper(context, NOMBRE_BD, n
 
         // 2. Categorías predeterminadas (sin productos de muestra para permitir catálogo limpio)
         val categoriasBase = listOf(
-            Pair("Pollos", "🍗"),
-            Pair("Combos", "📦"),
-            Pair("Complementos", "🍟"),
-            Pair("Salsas", "🌶️"),
-            Pair("Bebidas", "🥤")
+            Pair("Pollos", ""),
+            Pair("Combos", ""),
+            Pair("Complementos", ""),
+            Pair("Salsas", ""),
+            Pair("Bebidas", "")
         )
         for (cat in categoriasBase) {
             val cv = ContentValues().apply {

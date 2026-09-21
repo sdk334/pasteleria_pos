@@ -280,10 +280,9 @@ function solicitarCierreTurno() {
         }
     } else {
         if (Estado.turno && (Estado.turno.id || Estado.turno.existe)) {
-            navegarA('corte');
             abrirModalCierreCiego();
         } else {
-            mostrarNotificacion('El corte de caja y cierre de turno debe ser realizado por el Administrador.', 'alerta');
+            mostrarNotificacion('No hay un turno activo en la caja para cerrar.', 'alerta');
         }
     }
 }
@@ -361,11 +360,7 @@ function alPulsarInsigniaTurno() {
             mostrarModalTurnoExcedido24h();
         }
     } else {
-        if (Estado.usuario && Estado.usuario.rol === 'ADMINISTRADOR') {
-            navegarA('corte');
-        } else {
-            mostrarNotificacion(`Turno activo iniciado el ${Estado.turno.fechaApertura || '--'}. El corte de caja lo realiza el Administrador.`, 'info');
-        }
+        navegarA('corte');
     }
 }
 
@@ -697,7 +692,7 @@ function renderizarBarraCategorias() {
         const activa = Estado.categoriaActiva.toLowerCase() === cat.nombre.toLowerCase();
         btn.className = `cat-pill ${activa ? 'activa' : ''}`;
         btn.setAttribute('data-cat', cat.nombre);
-        btn.innerHTML = `<span>${cat.icono || '🏷️'}</span> ${cat.nombre}`;
+        btn.textContent = cat.nombre;
         btn.onclick = () => seleccionarCategoria(cat.nombre);
         barra.appendChild(btn);
     });
@@ -727,7 +722,7 @@ function actualizarSelectCategoriasModal() {
     (Estado.categorias || []).forEach(cat => {
         const opt = document.createElement('option');
         opt.value = cat.nombre;
-        opt.textContent = `${cat.icono || '🏷️'} ${cat.nombre}`;
+        opt.textContent = cat.nombre;
         sel.appendChild(opt);
     });
     if (valPrevio && Array.from(sel.options).some(o => o.value.toLowerCase() === valPrevio.toLowerCase())) {
@@ -1100,15 +1095,9 @@ async function procesarVentaConfirmada() {
             if (res.impreso) {
                 mostrarNotificacion(`✅ Venta cobrada e impresa: Folio #${res.folio}`, 'exito');
             } else if (res.sinPapel) {
-                mostrarNotificacion(`⚠️ Venta cobrada (Folio #${res.folio}), pero la impresora NO tiene papel (no se imprimió ticket).`, 'papel', {
-                    texto: '🔄 Reintentar Ticket',
-                    onClick: () => reimprimirTicket(res.ventaId)
-                });
+                mostrarNotificacion(`⚠️ Venta cobrada (Folio #${res.folio}), pero la impresora NO tiene papel.`, 'papel');
             } else {
-                mostrarNotificacion(`⚠️ Venta cobrada (Folio #${res.folio}), pero NO se encontró la impresora (no se imprimió ticket).`, 'error', {
-                    texto: '🔄 Reintentar Ticket',
-                    onClick: () => reimprimirTicket(res.ventaId)
-                });
+                mostrarNotificacion(`⚠️ Venta cobrada (Folio #${res.folio}), pero no se pudo imprimir el ticket.`, 'error');
             }
         } else {
             if (res && res.turnoExcedido24h) {
@@ -1199,8 +1188,9 @@ async function guardarGastoRapido() {
 // ----------------------------------------------------
 function navegarA(vistaId) {
     const esAdmin = Estado.usuario && Estado.usuario.rol === 'ADMINISTRADOR';
-    if (vistaId === 'corte' && !esAdmin) {
-        mostrarNotificacion('Solo el Administrador tiene acceso al módulo de Corte.', 'alerta');
+    const vistasAdmin = ['catalogo', 'usuarios', 'configuracion'];
+    if (vistasAdmin.includes(vistaId) && !esAdmin) {
+        mostrarNotificacion('Solo el Administrador tiene acceso a esta sección.', 'alerta');
         vistaId = 'ventas';
     }
 
@@ -1716,6 +1706,30 @@ async function cargarDetalleCorte(fechaParam, turnoIdParam) {
                 badgeTurnos.textContent = listaTurnos.length;
             }
 
+            const btnAjustar = document.getElementById('btn-ajustar-corte');
+            const esAdmin = Estado.usuario && Estado.usuario.rol === 'ADMINISTRADOR';
+            if (btnAjustar) {
+                if (esAdmin) {
+                    btnAjustar.classList.remove('oculto');
+                    if (esCorteTurno && corte && corte.turnoId) {
+                        btnAjustar.dataset.turnoId = corte.turnoId;
+                        btnAjustar.dataset.apertura = corte.montoApertura || 0;
+                        btnAjustar.dataset.contado = (corte.efectivoContado !== undefined && corte.efectivoContado !== null) ? corte.efectivoContado : 0;
+                    } else if (listaTurnos && listaTurnos.length > 0) {
+                        const tSel = listaTurnos.find(t => t.estado === 'ABIERTO') || listaTurnos[listaTurnos.length - 1];
+                        btnAjustar.dataset.turnoId = tSel.id;
+                        btnAjustar.dataset.apertura = tSel.montoApertura || 0;
+                        btnAjustar.dataset.contado = (tSel.efectivoContado !== undefined && tSel.efectivoContado !== null) ? tSel.efectivoContado : 0;
+                    } else if (Estado.turno && Estado.turno.existe) {
+                        btnAjustar.dataset.turnoId = Estado.turno.id;
+                        btnAjustar.dataset.apertura = Estado.turno.montoApertura || 0;
+                        btnAjustar.dataset.contado = 0;
+                    }
+                } else {
+                    btnAjustar.classList.add('oculto');
+                }
+            }
+
             // Sincronizar SIEMPRE ventas, gastos y turnos para que todas las pestañas y sus contadores estén al día
             await Promise.all([
                 cargarVentasDiaConsolidado(fecha, esCorteTurno ? corte.turnoId : null),
@@ -1764,12 +1778,15 @@ async function cargarTablaTurnosCorte(fechaParam) {
             } else if (esAdmin && t.estado === 'ABIERTO') {
                 accionHtml = `
                     <div style="display: flex; gap: 6px; justify-content: center;">
-                        <button type="button" class="btn-cant" style="width:auto; padding:4px 8px; font-size:11px;" onclick="seleccionarTurnoCorte(${t.id})" title="Ver arqueo de este turno">👁️ Ver</button>
                         <button type="button" class="btn-accion-dorado" style="padding:4px 8px; font-size:11px;" onclick="solicitarCierreTurno()">🧾 Hacer Corte</button>
                     </div>
                 `;
             } else if (esAdmin) {
-                accionHtml = `<button type="button" class="btn-cant" style="width:auto; padding:4px 10px; font-size:11px;" onclick="seleccionarTurnoCorte(${t.id})" title="Ver arqueo y balance de este turno">👁️ Ver Corte</button>`;
+                accionHtml = `
+                    <div style="display: flex; gap: 6px; justify-content: center;">
+                        <button type="button" class="btn-accion-dorado" style="padding:4px 8px; font-size:11px;" onclick="abrirModalEditarCorte(${t.id}, ${t.montoApertura || 0}, ${t.efectivoContado || 0})" title="Ajustar fondo o conteo (RF-25)">✏️ Ajustar</button>
+                    </div>
+                `;
             }
 
             tr.innerHTML = `
@@ -1817,10 +1834,11 @@ async function cargarVentasDiaConsolidado(fechaParam, turnoIdFiltro) {
     const tbody = document.querySelector('#tabla-ventas-corte tbody');
     if (!tbody) return;
     tbody.innerHTML = '';
-    let ventas = await Puente.invocar('obtenerHistorialVentasDia', fecha) || [];
-
+    let ventas = [];
     if (turnoIdFiltro) {
-        ventas = ventas.filter(v => v.turnoId === turnoIdFiltro);
+        ventas = await Puente.invocar('obtenerHistorialVentas', turnoIdFiltro) || [];
+    } else {
+        ventas = await Puente.invocar('obtenerHistorialVentasDia', fecha) || [];
     }
 
     const badgeVentas = document.getElementById('badge-conteo-ventas');
@@ -1841,6 +1859,13 @@ async function cargarVentasDiaConsolidado(fechaParam, turnoIdFiltro) {
     ventas.forEach(v => {
         const tr = document.createElement('tr');
         const badgeMetodo = v.metodoPago === 'EFECTIVO' ? '💵 Efectivo' : (v.metodoPago === 'TARJETA' ? '💳 Tarjeta' : '📱 Transf.');
+
+        // Requerimiento: Si no se pudo imprimir el ticket físico (ticketImpreso = false), mostrar botón 🖨️ Ticket.
+        // Si ya se pudo imprimir (ticketImpreso = true), SOLO deberá aparecer en PDF el ticket y no se podrá volver a imprimir físicamente.
+        const botonTicket = v.ticketImpreso
+            ? `<button type="button" class="btn-cant btn-ticket-pdf" style="width:auto; padding:3px 10px; font-size:12px; color:var(--color-dorado); border-color:var(--color-dorado); font-weight:700;" onclick="verPdfTicketVenta(${v.id})" title="Ver comprobante en PDF (ticket ya emitido)">📄 Ver PDF</button>`
+            : `<button type="button" class="btn-cant btn-ticket-imprimir" style="width:auto; padding:3px 10px; font-size:12px;" onclick="reimprimirTicket(${v.id})" title="Imprimir ticket físico en impresora térmica">🖨️ Ticket</button>`;
+
         tr.innerHTML = `
             <td><strong>#${v.folio}</strong></td>
             <td>${v.fecha}</td>
@@ -1848,8 +1873,8 @@ async function cargarVentasDiaConsolidado(fechaParam, turnoIdFiltro) {
             <td style="font-weight:700;">$${v.total.toFixed(2)}</td>
             <td>${v.anulada ? '<span style="color:#ef4444; font-weight:700;">ANULADA</span>' : '<span style="color:#10b981; font-weight:700;">PAGADA</span>'}</td>
             <td>
-                <button class="btn-cant" style="width:auto; padding:3px 10px; font-size:12px;" onclick="reimprimirTicket(${v.id})">🖨️ Ticket</button>
-                ${!v.anulada ? `<button class="btn-cant" style="width:auto; padding:3px 10px; font-size:12px; color:#ef4444;" onclick="anularVentaAdmin(${v.id}, ${v.folio}, ${v.total})">Anular</button>` : ''}
+                ${botonTicket}
+                ${!v.anulada ? `<button type="button" class="btn-cant" style="width:auto; padding:3px 10px; font-size:12px; color:#ef4444;" onclick="anularVentaAdmin(${v.id}, ${v.folio}, ${v.total})">Anular</button>` : ''}
             </td>
         `;
         tbody.appendChild(tr);
@@ -1861,10 +1886,11 @@ async function cargarGastosDiaConsolidado(fechaParam, turnoIdFiltro) {
     const tbody = document.querySelector('#tabla-gastos-corte tbody');
     if (!tbody) return;
     tbody.innerHTML = '';
-    let gastos = await Puente.invocar('obtenerGastosDia', fecha) || [];
-
+    let gastos = [];
     if (turnoIdFiltro) {
-        gastos = gastos.filter(g => g.turnoId === turnoIdFiltro);
+        gastos = await Puente.invocar('obtenerGastosTurno', turnoIdFiltro) || [];
+    } else {
+        gastos = await Puente.invocar('obtenerGastosDia', fecha) || [];
     }
 
     const badgeGastos = document.getElementById('badge-conteo-gastos');
@@ -1922,13 +1948,143 @@ async function reimprimirTicket(ventaId) {
     const res = await Puente.invocar('reimprimirTicketVenta', ventaId);
     if (res && res.exito) {
         mostrarNotificacion(res.mensaje || '✅ Ticket impreso correctamente', 'exito');
-    } else if (res && res.sinPapel) {
-        mostrarAlertaSinPapel(res.mensaje, ventaId);
-    } else {
-        mostrarNotificacion(res?.mensaje || '⚠️ No se pudo imprimir el ticket. Verifica que la impresora esté encendida.', 'error', {
-            texto: '🔄 Reintentar Ticket',
-            onClick: () => reimprimirTicket(ventaId)
+        const fecha = Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
+        const turnoFiltro = (turnoSeleccionadoCorteId && turnoSeleccionadoCorteId !== 'consolidado') ? turnoSeleccionadoCorteId : null;
+        cargarVentasDiaConsolidado(fecha, turnoFiltro);
+    } else if (res && res.yaImpreso) {
+        mostrarNotificacion(res.mensaje || '⚠️ Este ticket ya fue emitido físicamente. Solo se permite consultar en PDF.', 'alerta', {
+            texto: '📄 Ver PDF',
+            onClick: () => verPdfTicketVenta(ventaId)
         });
+        const fecha = Estado.fechaCorteSeleccionada || obtenerFechaLocalHoy();
+        const turnoFiltro = (turnoSeleccionadoCorteId && turnoSeleccionadoCorteId !== 'consolidado') ? turnoSeleccionadoCorteId : null;
+        cargarVentasDiaConsolidado(fecha, turnoFiltro);
+    } else if (res && res.sinPapel) {
+        mostrarAlertaSinPapel(res.mensaje);
+    } else {
+        mostrarNotificacion(res?.mensaje || '⚠️ No se pudo imprimir el ticket. Verifica que la impresora esté encendida.', 'error');
+    }
+}
+
+async function verPdfTicketVenta(ventaId) {
+    mostrarNotificacion('Generando comprobante digital en PDF...', 'info');
+    try {
+        const res = await Puente.invocar('obtenerDetalleVenta', ventaId);
+        if (!res || !res.exito) {
+            mostrarNotificacion(res?.mensaje || 'Error al obtener datos de la venta', 'error');
+            return;
+        }
+
+        const v = res.venta;
+        const neg = res.negocio || {};
+        const nombreNegocio = neg.negocio_nombre || 'ROSTICERÍA';
+        const dirNegocio = neg.negocio_direccion || '';
+        const telNegocio = neg.negocio_telefono || '';
+        const rfcNegocio = neg.negocio_rfc || '';
+        const pieNegocio = neg.negocio_mensaje || '¡Gracias por su compra!';
+        const pieAdicional = neg.negocio_mensaje_adicional || '';
+        const logoNegocio = (Estado.configuracion && Estado.configuracion.negocio_logo) || neg.negocio_logo || '';
+
+        const badgeMetodo = v.metodoPago === 'EFECTIVO' ? 'Efectivo' : (v.metodoPago === 'TARJETA' ? 'Tarjeta Bancaria' : 'Transferencia');
+        const estadoVenta = v.anulada ? '<span style="color:#dc2626; font-weight:800;">VENTA ANULADA</span>' : '<span style="color:#16a34a; font-weight:800;">VENTA PAGADA</span>';
+
+        const cuerpoTicket = `
+            <div class="pdf-ticket-recibo" style="max-width: 480px; margin: 0 auto; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; padding: 10px 0;">
+                <!-- Encabezado Negocio -->
+                <div style="text-align: center; border-bottom: 2px dashed #cbd5e1; padding-bottom: 14px; margin-bottom: 14px;">
+                    ${logoNegocio ? `<img src="${logoNegocio}" style="max-height: 65px; max-width: 150px; object-fit: contain; margin-bottom: 6px;" alt="Logo">` : ''}
+                    <h2 style="font-size: 20px; font-weight: 900; margin: 0 0 4px 0; text-transform: uppercase; color: #0f172a;">${nombreNegocio}</h2>
+                    ${dirNegocio ? `<p style="font-size: 11px; color: #475569; margin: 2px 0;">${dirNegocio}</p>` : ''}
+                    ${telNegocio ? `<p style="font-size: 11px; color: #475569; margin: 2px 0;">Tel: ${telNegocio}</p>` : ''}
+                    ${rfcNegocio ? `<p style="font-size: 11px; color: #475569; margin: 2px 0;">RFC: ${rfcNegocio}</p>` : ''}
+                    <div style="margin-top: 10px; display: inline-block; background: #0f172a; color: #ffffff; font-size: 10px; font-weight: 800; padding: 4px 12px; border-radius: 12px; letter-spacing: 0.5px;">
+                        📄 COMPROBANTE DIGITAL (TICKET EMITIDO FÍSICAMENTE)
+                    </div>
+                </div>
+
+                <!-- Metadatos de la Venta -->
+                <div style="font-size: 12px; line-height: 1.6; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 12px;">
+                    <div style="display: flex; justify-content: space-between; margin-bottom: 3px;">
+                        <span><strong>Folio:</strong> <span style="background: #e0f2fe; color: #0369a1; padding: 2px 6px; border-radius: 4px; font-weight: 800;">#${v.folio}</span></span>
+                        <span><strong>Fecha:</strong> ${v.fecha}</span>
+                    </div>
+                    <div style="display: flex; justify-content: space-between; margin-bottom: 3px;">
+                        <span><strong>Cajero:</strong> ${v.cajero || 'Caja'}</span>
+                        <span><strong>Turno:</strong> #${v.turnoId || '--'}</span>
+                    </div>
+                    <div style="display: flex; justify-content: space-between;">
+                        <span><strong>Estado:</strong> ${estadoVenta}</span>
+                        <span><strong>Método:</strong> ${badgeMetodo}</span>
+                    </div>
+                </div>
+
+                <!-- Tabla de Productos -->
+                <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 14px;">
+                    <thead>
+                        <tr style="border-bottom: 1.5px solid #0f172a; background: #f8fafc;">
+                            <th style="text-align: left; padding: 8px 6px; text-transform: uppercase; font-size: 10px; color: #475569;">Cant / Producto</th>
+                            <th style="text-align: right; padding: 8px 6px; text-transform: uppercase; font-size: 10px; color: #475569;">P.Unit</th>
+                            <th style="text-align: right; padding: 8px 6px; text-transform: uppercase; font-size: 10px; color: #475569;">Importe</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${(v.items || []).map(it => `
+                            <tr style="border-bottom: 1px solid #f1f5f9;">
+                                <td style="padding: 8px 6px;">
+                                    <strong>${it.cantidad}x</strong> ${it.nombre}
+                                    ${it.notas ? `<br><small style="color: #64748b; font-style: italic;">* ${it.notas}</small>` : ''}
+                                </td>
+                                <td style="text-align: right; padding: 8px 6px;">$${it.precioUnitario.toFixed(2)}</td>
+                                <td style="text-align: right; font-weight: 700; padding: 8px 6px;">$${it.subtotal.toFixed(2)}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+
+                <!-- Totales y Pago -->
+                <div style="border-top: 1.5px solid #0f172a; padding-top: 10px; font-size: 13px; line-height: 1.8;">
+                    <div style="display: flex; justify-content: space-between; font-size: 18px; font-weight: 900; color: #0f172a; margin-bottom: 4px;">
+                        <span>TOTAL:</span>
+                        <span style="${v.anulada ? 'text-decoration: line-through; color: #dc2626;' : 'color: #16a34a;'}">$${v.total.toFixed(2)}</span>
+                    </div>
+                    ${v.metodoPago === 'EFECTIVO' ? `
+                        <div style="display: flex; justify-content: space-between; color: #475569; font-size: 12px;">
+                            <span>Monto Recibido:</span>
+                            <span>$${(v.montoRecibido || v.total).toFixed(2)}</span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; color: #475569; font-size: 12px;">
+                            <span>Cambio Entregado:</span>
+                            <span style="font-weight: 700; color: #0f172a;">$${(v.cambio || 0).toFixed(2)}</span>
+                        </div>
+                    ` : ''}
+                </div>
+
+                <!-- Pie y Mensaje -->
+                <div style="text-align: center; border-top: 2px dashed #cbd5e1; margin-top: 18px; padding-top: 14px; font-size: 11px; color: #64748b; line-height: 1.5;">
+                    <p style="font-weight: 700; margin: 2px 0; color: #1e293b; font-size: 12px;">${pieNegocio}</p>
+                    ${pieAdicional ? `<p style="margin: 2px 0;">${pieAdicional}</p>` : ''}
+                    <div style="margin-top: 12px; font-size: 10px; color: #94a3b8; background: #f8fafc; padding: 8px 10px; border-radius: 6px; border: 1px solid #e2e8f0;">
+                        🔒 Ticket físico emitido previamente. No se permite reimpresión en impresora térmica por control de auditoría.
+                    </div>
+                </div>
+            </div>
+        `;
+
+        Estado.ultimoReportePdfHtml = cuerpoTicket;
+        Estado.ultimoReportePdfNombre = `Ticket_Venta_Folio_${v.folio}`;
+
+        const lblTitulo = document.getElementById('lbl-visor-pdf-titulo');
+        if (lblTitulo) lblTitulo.textContent = `Ticket de Venta #${v.folio}`;
+        const lblSubtitulo = document.getElementById('lbl-visor-pdf-subtitulo');
+        if (lblSubtitulo) lblSubtitulo.textContent = `Comprobante digital • Folio #${v.folio} • ${v.fecha}`;
+
+        const contenedor = document.getElementById('hoja-documento-pdf');
+        if (contenedor) contenedor.innerHTML = cuerpoTicket;
+
+        document.getElementById('modal-visor-pdf')?.classList.remove('oculto');
+    } catch (e) {
+        console.error(e);
+        mostrarNotificacion('Error al generar vista de ticket PDF: ' + e.message, 'error');
     }
 }
 
@@ -1983,6 +2139,70 @@ async function eliminarGastoAdmin(id) {
     mostrarNotificacion(res.mensaje, res.exito ? 'exito' : 'error');
     cargarDetalleCorte(Estado.fechaCorteSeleccionada);
 }
+
+function abrirModalEditarCorteActual() {
+    const btn = document.getElementById('btn-ajustar-corte');
+    let turnoId = btn ? parseInt(btn.dataset.turnoId) : null;
+    let apertura = btn ? (parseFloat(btn.dataset.apertura) || 0) : 0;
+    let contado = btn ? (parseFloat(btn.dataset.contado) || 0) : 0;
+
+    if ((isNaN(turnoId) || !turnoId) && Estado.turno && Estado.turno.existe) {
+        turnoId = Estado.turno.id;
+        apertura = Estado.turno.montoApertura || 0;
+    }
+
+    if (turnoId) {
+        abrirModalEditarCorte(turnoId, apertura, contado);
+    } else {
+        mostrarNotificacion('Seleccione un turno para ajustar sus valores.', 'alerta');
+    }
+}
+window.abrirModalEditarCorteActual = abrirModalEditarCorteActual;
+
+function abrirModalEditarCorte(turnoId, apertura, contado) {
+    const modal = document.getElementById('modal-editar-corte');
+    if (!modal) return;
+    document.getElementById('modal-editar-corte-turno-id').value = turnoId;
+    document.getElementById('modal-editar-corte-apertura').value = (apertura !== undefined && apertura !== null) ? apertura : 0;
+    document.getElementById('modal-editar-corte-contado').value = (contado !== undefined && contado !== null) ? contado : 0;
+    modal.classList.remove('oculto');
+}
+window.abrirModalEditarCorte = abrirModalEditarCorte;
+
+async function guardarValoresCorteAdmin() {
+    const turnoId = parseInt(document.getElementById('modal-editar-corte-turno-id').value);
+    const apertura = parseFloat(document.getElementById('modal-editar-corte-apertura').value);
+    const contado = parseFloat(document.getElementById('modal-editar-corte-contado').value);
+
+    if (isNaN(turnoId)) {
+        mostrarNotificacion('Error: Turno no seleccionado.', 'error');
+        return;
+    }
+    if (isNaN(apertura) || apertura < 0) {
+        mostrarNotificacion('Ingrese un monto de apertura válido (>= 0).', 'error');
+        return;
+    }
+    if (isNaN(contado) || contado < 0) {
+        mostrarNotificacion('Ingrese un monto de efectivo contado válido (>= 0).', 'error');
+        return;
+    }
+
+    try {
+        const res = await Puente.invocar('modificarValoresCorte', turnoId, apertura, contado);
+        if (res && res.exito) {
+            mostrarNotificacion(res.mensaje || 'Corte actualizado correctamente.', 'exito');
+            cerrarModales();
+            await cargarDetalleCorte(Estado.fechaCorteSeleccionada);
+            await cargarTablaTurnosCorte(Estado.fechaCorteSeleccionada);
+        } else {
+            mostrarNotificacion((res && res.mensaje) || 'No se pudo actualizar el corte.', 'error');
+        }
+    } catch (e) {
+        console.error('Error modificando corte:', e);
+        mostrarNotificacion('Error al conectar con la base de datos.', 'error');
+    }
+}
+window.guardarValoresCorteAdmin = guardarValoresCorteAdmin;
 
 // ----------------------------------------------------
 // 8. GESTIÓN DE CATÁLOGO ADMIN
@@ -2948,28 +3168,14 @@ function mostrarNotificacion(mensaje, tipo = 'info', accion = null) {
     }, duracion);
 }
 
-window.mostrarAlertaSinPapel = function(mensaje, ventaId = null) {
+window.mostrarAlertaSinPapel = function(mensaje) {
     const texto = mensaje || '⚠️ ¡La impresora se quedó sin papel! Coloque un nuevo rollo térmico.';
-    if (ventaId) {
-        mostrarNotificacion(texto, 'papel', {
-            texto: '🔄 Reintentar Ticket',
-            onClick: () => reimprimirTicket(ventaId)
-        });
-    } else {
-        mostrarNotificacion(texto, 'papel');
-    }
+    mostrarNotificacion(texto, 'papel');
 };
 
-window.mostrarAlertaImpresion = function(mensaje, ventaId = null) {
+window.mostrarAlertaImpresion = function(mensaje) {
     const texto = mensaje || '⚠️ Ocurrió un problema con la impresora al emitir el ticket.';
-    if (ventaId) {
-        mostrarNotificacion(texto, 'error', {
-            texto: '🔄 Reintentar Ticket',
-            onClick: () => reimprimirTicket(ventaId)
-        });
-    } else {
-        mostrarNotificacion(texto, 'error');
-    }
+    mostrarNotificacion(texto, 'error');
 };
 
 // Función expuesta para el botón físico "Atrás" de Android
@@ -3374,7 +3580,7 @@ async function cargarTablaGestionCategorias() {
     const lblConteo = document.getElementById('conteo-categorias-total');
     if (!tbody) return;
 
-    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:16px;">Cargando categorías...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; padding:16px;">Cargando categorías...</td></tr>';
 
     try {
         const cats = await Puente.invocar('obtenerCategorias');
@@ -3383,7 +3589,7 @@ async function cargarTablaGestionCategorias() {
 
         tbody.innerHTML = '';
         if (Estado.categorias.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:16px; color:var(--texto-secundario);">No hay categorías registradas. Cree una nueva arriba.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; padding:16px; color:var(--texto-secundario);">No hay categorías registradas. Cree una nueva arriba.</td></tr>';
             return;
         }
 
@@ -3391,7 +3597,6 @@ async function cargarTablaGestionCategorias() {
             const tr = document.createElement('tr');
             const tieneProds = (cat.totalProductos || 0) > 0;
             tr.innerHTML = `
-                <td style="text-align:center; font-size:22px; line-height:1;">${cat.icono || '🏷️'}</td>
                 <td style="font-weight:700; color:var(--texto-principal);">${cat.nombre}</td>
                 <td style="text-align:center;">
                     <span class="badge-conteo-cat-prods">${cat.totalProductos || 0} producto(s)</span>
@@ -3410,15 +3615,13 @@ async function cargarTablaGestionCategorias() {
         actualizarSelectCategoriasModal();
     } catch (e) {
         console.error('Error cargando tabla de categorías:', e);
-        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:#ef4444; padding:16px;">Error al cargar categorías.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; color:#ef4444; padding:16px;">Error al cargar categorías.</td></tr>';
     }
 }
 
 async function guardarNuevaCategoria() {
     const inputNombre = document.getElementById('txt-nueva-cat-nombre');
-    const selectIcono = document.getElementById('txt-nueva-cat-icono');
     const nombre = (inputNombre?.value || '').trim();
-    const icono = selectIcono?.value || '🏷️';
 
     if (!nombre) {
         mostrarNotificacion('Ingrese el nombre de la categoría.', 'alerta');
@@ -3427,7 +3630,7 @@ async function guardarNuevaCategoria() {
     }
 
     try {
-        const res = await Puente.invocar('crearCategoria', nombre, icono);
+        const res = await Puente.invocar('crearCategoria', nombre, '');
         if (res && res.exito) {
             mostrarNotificacion(res.mensaje || 'Categoría creada con éxito.', 'exito');
             if (inputNombre) inputNombre.value = '';

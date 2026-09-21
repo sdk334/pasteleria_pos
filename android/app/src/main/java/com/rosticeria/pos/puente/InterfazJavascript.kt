@@ -722,8 +722,29 @@ class InterfazJavascript(
             return res.put("exito", false).put("mensaje", "Solo un Administrador puede anular ventas.").toString()
         }
         val db = dbHelper.writableDatabase
+
+        var turnoIdVenta: Long? = null
+        var montoApTurno = 0.0
+        var contadoTurno = 0.0
+        var estadoTurno = ""
+        val curT = db.rawQuery(
+            "SELECT t.id, t.monto_apertura, t.efectivo_contado, t.estado FROM turnos t JOIN ventas v ON v.turno_id = t.id WHERE v.id = ?",
+            arrayOf(ventaId.toString())
+        )
+        if (curT.moveToFirst()) {
+            turnoIdVenta = curT.getLong(0)
+            montoApTurno = curT.getDouble(1)
+            contadoTurno = if (curT.isNull(2)) 0.0 else curT.getDouble(2)
+            estadoTurno = curT.getString(3)
+        }
+        curT.close()
+
         val cv = ContentValues().apply { put("anulada", 1) }
         val f = db.update("ventas", cv, "id = ?", arrayOf(ventaId.toString()))
+        if (f > 0 && turnoIdVenta != null && estadoTurno == "CERRADO") {
+            val adminId = usuarioActualId ?: 1L
+            calcularYGuardarCorteInterno(turnoIdVenta, montoApTurno, contadoTurno, adminId)
+        }
         res.put("exito", f > 0)
         res.put("mensaje", if (f > 0) "Venta anulada correctamente." else "No se encontró la venta.")
         return res.toString()
@@ -735,7 +756,7 @@ class InterfazJavascript(
         val db = dbHelper.readableDatabase
         val cursor = db.rawQuery(
             """
-            SELECT v.id, v.folio, v.fecha, v.total, v.metodo_pago, v.anulada, u.nombre as cajero
+            SELECT v.id, v.folio, v.fecha, v.total, v.metodo_pago, v.anulada, u.nombre as cajero, COALESCE(v.ticket_impreso, 0) as ticket_impreso
             FROM ventas v
             JOIN usuarios u ON v.usuario_id = u.id
             WHERE v.turno_id = ?
@@ -752,11 +773,70 @@ class InterfazJavascript(
                 put("metodoPago", cursor.getString(4))
                 put("anulada", cursor.getInt(5) == 1)
                 put("cajero", cursor.getString(6))
+                put("ticketImpreso", cursor.getInt(7) == 1)
             }
             lista.put(obj)
         }
         cursor.close()
         return lista.toString()
+    }
+
+    @JavascriptInterface
+    fun obtenerDetalleVenta(ventaId: Long): String {
+        val res = JSONObject()
+        val db = dbHelper.readableDatabase
+        val cur = db.rawQuery(
+            """
+            SELECT v.id, v.folio, v.fecha, v.total, v.metodo_pago, v.monto_recibido, v.cambio,
+                   v.anulada, COALESCE(v.ticket_impreso, 0) as ticket_impreso, u.nombre as cajero, v.turno_id
+            FROM ventas v
+            JOIN usuarios u ON v.usuario_id = u.id
+            WHERE v.id = ?
+            """.trimIndent(),
+            arrayOf(ventaId.toString())
+        )
+        if (!cur.moveToFirst()) {
+            cur.close()
+            return res.put("exito", false).put("mensaje", "Venta no encontrada").toString()
+        }
+        val objVenta = JSONObject().apply {
+            put("id", cur.getLong(0))
+            put("folio", cur.getLong(1))
+            put("fecha", cur.getString(2))
+            put("total", cur.getDouble(3))
+            put("metodoPago", cur.getString(4))
+            put("montoRecibido", cur.getDouble(5))
+            put("cambio", cur.getDouble(6))
+            put("anulada", cur.getInt(7) == 1)
+            put("ticketImpreso", cur.getInt(8) == 1)
+            put("cajero", cur.getString(9))
+            put("turnoId", cur.getLong(10))
+        }
+        cur.close()
+
+        val arrItems = JSONArray()
+        val curDet = db.rawQuery(
+            "SELECT nombre_producto, cantidad, precio_unitario, subtotal, notas FROM detalles_venta WHERE venta_id = ? ORDER BY id ASC",
+            arrayOf(ventaId.toString())
+        )
+        while (curDet.moveToNext()) {
+            arrItems.put(JSONObject().apply {
+                put("nombre", curDet.getString(0))
+                put("cantidad", curDet.getInt(1))
+                put("precioUnitario", curDet.getDouble(2))
+                put("subtotal", curDet.getDouble(3))
+                put("notas", curDet.getString(4) ?: "")
+            })
+        }
+        curDet.close()
+        objVenta.put("items", arrItems)
+
+        val config = JSONObject(obtenerConfiguracion())
+
+        res.put("exito", true)
+        res.put("venta", objVenta)
+        res.put("negocio", config)
+        return res.toString()
     }
 
     // ----------------------------------------------------
@@ -823,12 +903,33 @@ class InterfazJavascript(
             return res.put("exito", false).put("mensaje", "Solo el Administrador puede modificar gastos (RF-18).").toString()
         }
         val db = dbHelper.writableDatabase
+
+        var turnoIdGasto: Long? = null
+        var montoApTurno = 0.0
+        var contadoTurno = 0.0
+        var estadoTurno = ""
+        val curT = db.rawQuery(
+            "SELECT t.id, t.monto_apertura, t.efectivo_contado, t.estado FROM turnos t JOIN gastos g ON g.turno_id = t.id WHERE g.id = ?",
+            arrayOf(gastoId.toString())
+        )
+        if (curT.moveToFirst()) {
+            turnoIdGasto = curT.getLong(0)
+            montoApTurno = curT.getDouble(1)
+            contadoTurno = if (curT.isNull(2)) 0.0 else curT.getDouble(2)
+            estadoTurno = curT.getString(3)
+        }
+        curT.close()
+
         val cv = ContentValues().apply {
             put("motivo", motivo)
             put("monto", monto)
             put("modificado_por_admin", 1)
         }
         val filas = db.update("gastos", cv, "id = ?", arrayOf(gastoId.toString()))
+        if (filas > 0 && turnoIdGasto != null && estadoTurno == "CERRADO") {
+            val adminId = usuarioActualId ?: 1L
+            calcularYGuardarCorteInterno(turnoIdGasto, montoApTurno, contadoTurno, adminId)
+        }
         res.put("exito", filas > 0)
         res.put("mensaje", if (filas > 0) "Gasto modificado correctamente." else "No se encontró el gasto.")
         return res.toString()
@@ -841,7 +942,28 @@ class InterfazJavascript(
             return res.put("exito", false).put("mensaje", "Solo el Administrador puede eliminar gastos (RF-18).").toString()
         }
         val db = dbHelper.writableDatabase
+
+        var turnoIdGasto: Long? = null
+        var montoApTurno = 0.0
+        var contadoTurno = 0.0
+        var estadoTurno = ""
+        val curT = db.rawQuery(
+            "SELECT t.id, t.monto_apertura, t.efectivo_contado, t.estado FROM turnos t JOIN gastos g ON g.turno_id = t.id WHERE g.id = ?",
+            arrayOf(gastoId.toString())
+        )
+        if (curT.moveToFirst()) {
+            turnoIdGasto = curT.getLong(0)
+            montoApTurno = curT.getDouble(1)
+            contadoTurno = if (curT.isNull(2)) 0.0 else curT.getDouble(2)
+            estadoTurno = curT.getString(3)
+        }
+        curT.close()
+
         val filas = db.delete("gastos", "id = ?", arrayOf(gastoId.toString()))
+        if (filas > 0 && turnoIdGasto != null && estadoTurno == "CERRADO") {
+            val adminId = usuarioActualId ?: 1L
+            calcularYGuardarCorteInterno(turnoIdGasto, montoApTurno, contadoTurno, adminId)
+        }
         res.put("exito", filas > 0)
         res.put("mensaje", if (filas > 0) "Gasto eliminado correctamente." else "No se encontró el gasto.")
         return res.toString()
@@ -940,7 +1062,18 @@ class InterfazJavascript(
         if (usuarioActualRol != "ADMINISTRADOR") {
             return res.put("exito", false).put("mensaje", "Solo administradores pueden modificar valores del corte (RF-25).").toString()
         }
+        if (nuevoMontoApertura < 0 || nuevoEfectivoContado < 0) {
+            return res.put("exito", false).put("mensaje", "Los importes no pueden ser negativos.").toString()
+        }
         val db = dbHelper.writableDatabase
+        val curT = db.rawQuery("SELECT id, estado FROM turnos WHERE id = ?", arrayOf(turnoId.toString()))
+        if (!curT.moveToFirst()) {
+            curT.close()
+            return res.put("exito", false).put("mensaje", "Turno no encontrado.").toString()
+        }
+        val estado = curT.getString(1)
+        curT.close()
+
         val cv = ContentValues().apply {
             put("monto_apertura", nuevoMontoApertura)
             put("efectivo_contado", nuevoEfectivoContado)
@@ -948,10 +1081,16 @@ class InterfazJavascript(
         val f = db.update("turnos", cv, "id = ?", arrayOf(turnoId.toString()))
         if (f > 0) {
             val adminId = usuarioActualId ?: 1L
-            calcularYGuardarCorteInterno(turnoId, nuevoMontoApertura, nuevoEfectivoContado, adminId)
+            if (estado == "CERRADO") {
+                calcularYGuardarCorteInterno(turnoId, nuevoMontoApertura, nuevoEfectivoContado, adminId)
+            }
+            Log.i("RosticeriaPOS", "Corte ajustado para turno #$turnoId por admin #$adminId: apertura=$nuevoMontoApertura, contado=$nuevoEfectivoContado")
+            res.put("exito", true)
+            res.put("mensaje", "Valores del turno #$turnoId actualizados correctamente.")
+        } else {
+            res.put("exito", false)
+            res.put("mensaje", "No se pudo actualizar el turno.")
         }
-        res.put("exito", f > 0)
-        res.put("mensaje", if (f > 0) "Valores de corte actualizados." else "Turno no encontrado.")
         return res.toString()
     }
 
@@ -1005,12 +1144,14 @@ class InterfazJavascript(
         var vTrans = 0.0
         val curVentas = db.rawQuery(
             """
-            SELECT metodo_pago, SUM(total)
-            FROM ventas
-            WHERE date(fecha) = ? AND anulada = 0
-            GROUP BY metodo_pago
+            SELECT v.metodo_pago, SUM(v.total)
+            FROM ventas v
+            WHERE (v.turno_id IN (SELECT id FROM turnos WHERE date(fecha_apertura) = ?)
+                   OR (date(v.fecha) = ? AND (v.turno_id IS NULL OR v.turno_id NOT IN (SELECT id FROM turnos WHERE date(fecha_apertura) = ?))))
+              AND v.anulada = 0
+            GROUP BY v.metodo_pago
             """.trimIndent(),
-            arrayOf(fechaFiltro)
+            arrayOf(fechaFiltro, fechaFiltro, fechaFiltro)
         )
         while (curVentas.moveToNext()) {
             when (curVentas.getString(0)) {
@@ -1024,8 +1165,12 @@ class InterfazJavascript(
         var totalGastos = 0.0
         var cantidadGastos = 0
         val curGastos = db.rawQuery(
-            "SELECT SUM(monto), COUNT(*) FROM gastos WHERE date(fecha) = ?",
-            arrayOf(fechaFiltro)
+            """
+            SELECT SUM(g.monto), COUNT(*) FROM gastos g
+            WHERE (g.turno_id IN (SELECT id FROM turnos WHERE date(fecha_apertura) = ?)
+                   OR (date(g.fecha) = ? AND (g.turno_id IS NULL OR g.turno_id NOT IN (SELECT id FROM turnos WHERE date(fecha_apertura) = ?))))
+            """.trimIndent(),
+            arrayOf(fechaFiltro, fechaFiltro, fechaFiltro)
         )
         if (curGastos.moveToFirst()) {
             if (!curGastos.isNull(0)) totalGastos = curGastos.getDouble(0)
@@ -1035,18 +1180,21 @@ class InterfazJavascript(
 
         var cantidadVentas = 0
         val curCantVentas = db.rawQuery(
-            "SELECT COUNT(*) FROM ventas WHERE date(fecha) = ? AND anulada = 0",
-            arrayOf(fechaFiltro)
+            """
+            SELECT COUNT(*) FROM ventas v
+            WHERE (v.turno_id IN (SELECT id FROM turnos WHERE date(fecha_apertura) = ?)
+                   OR (date(v.fecha) = ? AND (v.turno_id IS NULL OR v.turno_id NOT IN (SELECT id FROM turnos WHERE date(fecha_apertura) = ?))))
+              AND v.anulada = 0
+            """.trimIndent(),
+            arrayOf(fechaFiltro, fechaFiltro, fechaFiltro)
         )
         if (curCantVentas.moveToFirst()) {
             cantidadVentas = curCantVentas.getInt(0)
         }
         curCantVentas.close()
 
-        // El fondo base de operación del día es el fondo inicial del primer turno (evita duplicar fondos en cambios de turno)
-        val fondoOperacionDia = if (totalTurnos <= 1) montoInicialTotal else primerMontoApertura
-        val esperado = fondoOperacionDia + vEf - totalGastos
-        val diferencia = if (hayTurnosAbiertos) 0.0 else (contadoTotal - (montoInicialTotal + vEf - totalGastos))
+        val esperado = montoInicialTotal + vEf - totalGastos
+        val diferencia = if (hayTurnosAbiertos) 0.0 else (contadoTotal - esperado)
 
         res.put("exito", true)
         res.put("esConsolidado", true)
@@ -1057,8 +1205,9 @@ class InterfazJavascript(
         res.put("apertura", "$fechaFiltro (Todos los turnos)")
         res.put("cierre", if (hayTurnosAbiertos) "Turnos aún abiertos" else "Cerrados")
         res.put("estado", if (hayTurnosAbiertos) "ABIERTO" else "CERRADO")
-        res.put("montoApertura", fondoOperacionDia)
+        res.put("montoApertura", montoInicialTotal)
         res.put("sumaAperturasTurnos", montoInicialTotal)
+        res.put("primerMontoApertura", primerMontoApertura)
         res.put("ventasEfectivo", vEf)
         res.put("ventasTarjeta", vTar)
         res.put("ventasTransferencia", vTrans)
@@ -1080,13 +1229,14 @@ class InterfazJavascript(
         val db = dbHelper.readableDatabase
         val cursor = db.rawQuery(
             """
-            SELECT v.id, v.folio, v.fecha, v.total, v.metodo_pago, v.anulada, u.nombre as cajero, v.turno_id
+            SELECT v.id, v.folio, v.fecha, v.total, v.metodo_pago, v.anulada, u.nombre as cajero, v.turno_id, COALESCE(v.ticket_impreso, 0) as ticket_impreso
             FROM ventas v
             JOIN usuarios u ON v.usuario_id = u.id
-            WHERE date(v.fecha) = ?
+            WHERE (v.turno_id IN (SELECT id FROM turnos WHERE date(fecha_apertura) = ?)
+                   OR (date(v.fecha) = ? AND (v.turno_id IS NULL OR v.turno_id NOT IN (SELECT id FROM turnos WHERE date(fecha_apertura) = ?))))
             ORDER BY v.id DESC
             """.trimIndent(),
-            arrayOf(fechaFiltro)
+            arrayOf(fechaFiltro, fechaFiltro, fechaFiltro)
         )
         while (cursor.moveToNext()) {
             val obj = JSONObject().apply {
@@ -1098,6 +1248,7 @@ class InterfazJavascript(
                 put("anulada", cursor.getInt(5) == 1)
                 put("cajero", cursor.getString(6))
                 put("turnoId", cursor.getLong(7))
+                put("ticketImpreso", cursor.getInt(8) == 1)
             }
             lista.put(obj)
         }
@@ -1111,8 +1262,15 @@ class InterfazJavascript(
         val fechaFiltro = if (fechaStr.isNotBlank()) fechaStr.trim() else formatoSoloFecha.format(Date())
         val db = dbHelper.readableDatabase
         val cursor = db.rawQuery(
-            "SELECT g.id, g.motivo, g.monto, g.fecha, u.nombre as cajero, g.modificado_por_admin, g.turno_id FROM gastos g JOIN usuarios u ON g.usuario_id = u.id WHERE date(g.fecha) = ? ORDER BY g.id DESC",
-            arrayOf(fechaFiltro)
+            """
+            SELECT g.id, g.motivo, g.monto, g.fecha, u.nombre as cajero, g.modificado_por_admin, g.turno_id
+            FROM gastos g
+            JOIN usuarios u ON g.usuario_id = u.id
+            WHERE (g.turno_id IN (SELECT id FROM turnos WHERE date(fecha_apertura) = ?)
+                   OR (date(g.fecha) = ? AND (g.turno_id IS NULL OR g.turno_id NOT IN (SELECT id FROM turnos WHERE date(fecha_apertura) = ?))))
+            ORDER BY g.id DESC
+            """.trimIndent(),
+            arrayOf(fechaFiltro, fechaFiltro, fechaFiltro)
         )
         while (cursor.moveToNext()) {
             val obj = JSONObject().apply {
@@ -1149,7 +1307,7 @@ class InterfazJavascript(
             db.rawQuery(
                 """
                 SELECT t.id, u.nombre, t.fecha_apertura, t.fecha_cierre, t.estado, t.monto_apertura,
-                       (SELECT COUNT(*) FROM ventas WHERE turno_id = t.id) as cant_ventas,
+                       (SELECT COUNT(*) FROM ventas WHERE turno_id = t.id AND anulada = 0) as cant_ventas,
                        (SELECT COUNT(*) FROM gastos WHERE turno_id = t.id) as cant_gastos,
                        t.efectivo_contado
                 FROM turnos t
@@ -1163,7 +1321,7 @@ class InterfazJavascript(
             db.rawQuery(
                 """
                 SELECT t.id, u.nombre, t.fecha_apertura, t.fecha_cierre, t.estado, t.monto_apertura,
-                       (SELECT COUNT(*) FROM ventas WHERE turno_id = t.id) as cant_ventas,
+                       (SELECT COUNT(*) FROM ventas WHERE turno_id = t.id AND anulada = 0) as cant_ventas,
                        (SELECT COUNT(*) FROM gastos WHERE turno_id = t.id) as cant_gastos,
                        t.efectivo_contado
                 FROM turnos t
@@ -1200,14 +1358,32 @@ class InterfazJavascript(
     @JavascriptInterface
     fun reimprimirTicketVenta(ventaId: Long): String {
         return try {
+            val db = dbHelper.readableDatabase
+            val cur = db.rawQuery("SELECT COALESCE(ticket_impreso, 0) FROM ventas WHERE id = ?", arrayOf(ventaId.toString()))
+            var yaImpreso = false
+            if (cur.moveToFirst()) {
+                yaImpreso = cur.getInt(0) == 1
+            }
+            cur.close()
+
+            if (yaImpreso) {
+                return JSONObject()
+                    .put("exito", false)
+                    .put("yaImpreso", true)
+                    .put("mensaje", "Este ticket ya fue emitido físicamente y no puede volver a imprimirse. Puede consultarlo en PDF.")
+                    .put("sinPapel", false)
+                    .toString()
+            }
+
             val res = ejecutarImpresionVentaConResultado(ventaId)
             JSONObject()
                 .put("exito", res.exito)
                 .put("mensaje", res.mensaje)
                 .put("sinPapel", res.sinPapel)
+                .put("yaImpreso", false)
                 .toString()
         } catch (e: Exception) {
-            JSONObject().put("exito", false).put("mensaje", e.localizedMessage).put("sinPapel", false).toString()
+            JSONObject().put("exito", false).put("mensaje", e.localizedMessage).put("sinPapel", false).put("yaImpreso", false).toString()
         }
     }
 
@@ -1485,10 +1661,28 @@ class InterfazJavascript(
             items, total, metodoPago, recibido, cambio, columnas
         )
 
-        return if (tipo == "BLUETOOTH") {
+        val resImpr = if (tipo == "BLUETOOTH") {
             ImpresoraBluetooth.imprimirConResultado(mac, bytes)
         } else {
             ImpresoraRed.imprimirConResultado(ip, puerto, bytes)
+        }
+
+        if (resImpr.exito) {
+            marcarTicketVentaImpreso(ventaId)
+        }
+
+        return resImpr
+    }
+
+    private fun marcarTicketVentaImpreso(ventaId: Long) {
+        try {
+            val dbWrite = dbHelper.writableDatabase
+            val cv = ContentValues().apply {
+                put("ticket_impreso", 1)
+            }
+            dbWrite.update("ventas", cv, "id = ?", arrayOf(ventaId.toString()))
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
@@ -1806,10 +2000,10 @@ class InterfazJavascript(
         } else {
             whereTurnos = "WHERE date(t.fecha_apertura) BETWEEN ? AND ?"
             argsTurnos = arrayOf(fIni, fFin)
-            whereVentas = "WHERE date(v.fecha) BETWEEN ? AND ?"
-            argsVentas = arrayOf(fIni, fFin)
-            whereGastos = "WHERE date(g.fecha) BETWEEN ? AND ?"
-            argsGastos = arrayOf(fIni, fFin)
+            whereVentas = "WHERE (v.turno_id IN (SELECT id FROM turnos WHERE date(fecha_apertura) BETWEEN ? AND ?) OR (date(v.fecha) BETWEEN ? AND ? AND (v.turno_id IS NULL OR v.turno_id NOT IN (SELECT id FROM turnos WHERE date(fecha_apertura) BETWEEN ? AND ?))))"
+            argsVentas = arrayOf(fIni, fFin, fIni, fFin, fIni, fFin)
+            whereGastos = "WHERE (g.turno_id IN (SELECT id FROM turnos WHERE date(fecha_apertura) BETWEEN ? AND ?) OR (date(g.fecha) BETWEEN ? AND ? AND (g.turno_id IS NULL OR g.turno_id NOT IN (SELECT id FROM turnos WHERE date(fecha_apertura) BETWEEN ? AND ?))))"
+            argsGastos = arrayOf(fIni, fFin, fIni, fFin, fIni, fFin)
         }
 
         // 2. Turnos
@@ -1860,7 +2054,7 @@ class InterfazJavascript(
 
         val curV = db.rawQuery(
             """
-            SELECT v.id, v.folio, v.turno_id, v.fecha, v.total, v.metodo_pago, v.monto_recibido, v.cambio, v.anulada, u.nombre as cajero
+            SELECT v.id, v.folio, v.turno_id, v.fecha, v.total, v.metodo_pago, v.monto_recibido, v.cambio, v.anulada, u.nombre as cajero, COALESCE(v.ticket_impreso, 0) as ticket_impreso
             FROM ventas v JOIN usuarios u ON v.usuario_id = u.id
             $whereVentas ORDER BY v.folio ASC
             """.trimIndent(),
@@ -1877,6 +2071,7 @@ class InterfazJavascript(
             val cambio = curV.getDouble(7)
             val anulada = curV.getInt(8) == 1
             val cajero = curV.getString(9)
+            val ticketImpreso = curV.getInt(10) == 1
 
             if (!anulada) {
                 cantVentasActivas++
@@ -1917,6 +2112,7 @@ class InterfazJavascript(
                 put("cambio", cambio)
                 put("anulada", anulada)
                 put("cajero", cajero)
+                put("ticketImpreso", ticketImpreso)
                 put("items", arrItems)
             }
             arrVentas.put(vObj)
@@ -2136,15 +2332,18 @@ class InterfazJavascript(
         val dbW = dbHelper.writableDatabase
         try {
             // Asegurar tabla si no existe
-            dbW.execSQL("CREATE TABLE IF NOT EXISTS categorias (id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL UNIQUE, icono TEXT DEFAULT '🍗', activo INTEGER NOT NULL DEFAULT 1)")
+            dbW.execSQL("CREATE TABLE IF NOT EXISTS categorias (id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL UNIQUE, icono TEXT DEFAULT '', activo INTEGER NOT NULL DEFAULT 1)")
+            try {
+                dbW.execSQL("UPDATE categorias SET icono = ''")
+            } catch (_: Exception) {}
 
             // 1. Asegurar categorías base
             val categoriasBase = listOf(
-                Pair("Pollos", "🍗"),
-                Pair("Combos", "📦"),
-                Pair("Complementos", "🍟"),
-                Pair("Salsas", "🌶️"),
-                Pair("Bebidas", "🥤")
+                Pair("Pollos", ""),
+                Pair("Combos", ""),
+                Pair("Complementos", ""),
+                Pair("Salsas", ""),
+                Pair("Bebidas", "")
             )
             for (cat in categoriasBase) {
                 val curC = dbW.rawQuery("SELECT id, activo FROM categorias WHERE LOWER(nombre) = LOWER(?)", arrayOf(cat.first))
@@ -2158,7 +2357,7 @@ class InterfazJavascript(
                 } else {
                     val cv = ContentValues().apply {
                         put("nombre", cat.first)
-                        put("icono", cat.second)
+                        put("icono", "")
                         put("activo", 1)
                     }
                     dbW.insert("categorias", null, cv)
@@ -2181,7 +2380,7 @@ class InterfazJavascript(
                 } else {
                     val cv = ContentValues().apply {
                         put("nombre", nomProdCat)
-                        put("icono", "🏷️")
+                        put("icono", "")
                         put("activo", 1)
                     }
                     dbW.insert("categorias", null, cv)
@@ -2205,7 +2404,7 @@ class InterfazJavascript(
                 val item = JSONObject().apply {
                     put("id", cursor.getLong(0))
                     put("nombre", cursor.getString(1))
-                    put("icono", cursor.getString(2) ?: "🏷️")
+                    put("icono", "")
                     put("totalProductos", cursor.getInt(3))
                 }
                 lista.put(item)
@@ -2227,7 +2426,7 @@ class InterfazJavascript(
         if (nomLimpio.isBlank()) {
             return res.put("exito", false).put("mensaje", "El nombre de la categoría no puede estar vacío.").toString()
         }
-        val ico = if (icono.trim().isBlank()) "🏷️" else icono.trim()
+        val ico = ""
         val db = dbHelper.writableDatabase
         try {
             val cursor = db.rawQuery("SELECT id, activo FROM categorias WHERE LOWER(nombre) = LOWER(?)", arrayOf(nomLimpio))
@@ -2240,7 +2439,7 @@ class InterfazJavascript(
                 } else {
                     // Si estaba inactiva, reactivarla y actualizar su icono
                     val cv = ContentValues().apply {
-                        put("icono", ico)
+                        put("icono", "")
                         put("activo", 1)
                     }
                     db.update("categorias", cv, "id = ?", arrayOf(idExistente.toString()))
@@ -2251,7 +2450,7 @@ class InterfazJavascript(
 
             val cv = ContentValues().apply {
                 put("nombre", nomLimpio)
-                put("icono", ico)
+                put("icono", "")
                 put("activo", 1)
             }
             val id = db.insert("categorias", null, cv)

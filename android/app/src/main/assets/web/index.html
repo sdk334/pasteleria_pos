@@ -135,7 +135,7 @@
                     <span class="icono-nav"></span>
                     <span class="texto-nav">Mostrador</span>
                 </button>
-                <button type="button" class="btn-nav admin-only" id="nav-btn-corte" onclick="navegarA('corte')">
+                <button type="button" class="btn-nav" id="nav-btn-corte" onclick="navegarA('corte')">
                     <span class="icono-nav"></span>
                     <span class="texto-nav">Corte</span>
                 </button>
@@ -245,22 +245,32 @@
                         <div class="panel-cabecera">
                             <div>
                                 <h2>Auditoría y Cortes de Caja</h2>
-                                <p class="subtitulo-vista-admin">Consulte el arqueo de efectivo, balance y desglose por día</p>
+                                <p class="subtitulo-vista-admin">Consulte el arqueo de efectivo, balance y desglose por
+                                    día</p>
                             </div>
                             <div class="acciones-panel">
                                 <!-- Navegador de Cortes por Día (Ancho fijo estable con botones laterales y Hoy) -->
                                 <div class="control-navegador-fechas" id="control-navegador-fechas">
-                                    <button type="button" class="btn-nav-fecha" id="btn-corte-dia-ant" onclick="navegarDiaCorte(-1)" title="Ver día anterior">◀</button>
-                                    <div class="indicador-fecha-corte" id="btn-corte-selector-fecha" onclick="abrirCalendarioCorte()" title="Tocar para seleccionar fecha en calendario">
+                                    <button type="button" class="btn-nav-fecha" id="btn-corte-dia-ant"
+                                        onclick="navegarDiaCorte(-1)" title="Ver día anterior">◀</button>
+                                    <div class="indicador-fecha-corte" id="btn-corte-selector-fecha"
+                                        onclick="abrirCalendarioCorte()"
+                                        title="Tocar para seleccionar fecha en calendario">
                                         <span class="icono-cal-corte">📅</span>
                                         <span id="lbl-fecha-corte-texto">Hoy</span>
-                                        <input type="date" id="input-corte-fecha-oculta" class="input-corte-fecha-oculta" onchange="alSeleccionarFechaCorteManual(this.value)">
+                                        <input type="date" id="input-corte-fecha-oculta"
+                                            class="input-corte-fecha-oculta"
+                                            onchange="alSeleccionarFechaCorteManual(this.value)">
                                     </div>
-                                    <button type="button" class="btn-nav-fecha" id="btn-corte-dia-sig" onclick="navegarDiaCorte(1)" title="Ver día siguiente" disabled>▶</button>
-                                    <button type="button" class="btn-nav-hoy" id="btn-corte-ir-hoy" onclick="irAHoyCorte()" title="Regresar al día de hoy" disabled>Hoy</button>
+                                    <button type="button" class="btn-nav-fecha" id="btn-corte-dia-sig"
+                                        onclick="navegarDiaCorte(1)" title="Ver día siguiente" disabled>▶</button>
+                                    <button type="button" class="btn-nav-hoy" id="btn-corte-ir-hoy"
+                                        onclick="irAHoyCorte()" title="Regresar al día de hoy" disabled>Hoy</button>
                                 </div>
-                                <button class="btn-accion-dorado" onclick="visualizarReportePdfCorteActual()">📄 Ver Reporte PDF</button>
-                                <button class="btn-accion-verde" onclick="imprimirCorteActual()">🖨️ Imprimir Ticket</button>
+                                <button class="btn-accion-dorado" onclick="visualizarReportePdfCorteActual()">📄 Ver
+                                    Reporte</button>
+                                <button class="btn-accion-verde" onclick="imprimirCorteActual()">🖨️ Imprimir
+                                    Reporte</button>
                             </div>
                         </div>
 
@@ -271,20 +281,26 @@
                                 <div class="detalles-reloj-turno">
                                     <div class="fila-titulo-turno-corte">
                                         <strong id="lbl-corte-turno-titulo">Turno de Caja Activo</strong>
-                                        <span id="badge-corte-turno-duracion" class="badge-duracion-turno">Lleva: --</span>
+                                        <span id="badge-corte-turno-duracion" class="badge-duracion-turno">Lleva:
+                                            --</span>
                                     </div>
-                                    <span class="subtexto-turno-corte" id="lbl-corte-turno-subtexto">Cajero: -- • Apertura: --</span>
+                                    <span class="subtexto-turno-corte" id="lbl-corte-turno-subtexto">Cajero: -- •
+                                        Apertura: --</span>
                                 </div>
                             </div>
                             <div class="acciones-turno-activo-corte" id="acciones-corte-turno-activo">
-                                <button type="button" class="btn-corte-turno-cerrar" id="btn-corte-banner-cierre" onclick="solicitarCierreTurno()">
+                                <button type="button" class="btn-corte-banner-gasto" id="btn-corte-gasto"
+                                    onclick="abrirModalGasto()" title="Registrar un nuevo gasto de caja">
+                                    <span class="icono-gasto">💸</span>
+                                    <span>Registrar Gasto</span>
+                                </button>
+                                <button type="button" class="btn-corte-turno-cerrar" id="btn-corte-banner-cierre"
+                                    onclick="solicitarCierreTurno()">
                                     <span>🧾</span> Realizar Corte
                                 </button>
                             </div>
                         </div>
 
-                        <!-- Selector dinámico de turnos para aislar jornadas y evitar acumulación indebida -->
-                        <div class="corte-selector-turnos" id="corte-selector-turnos"></div>
 
                         <!-- DOS PANELES FINANCIEROS CLAROS Y ESTRUCTURADOS -->
                         <div class="paneles-resumen-corte" id="metricas-corte">
@@ -329,9 +345,18 @@
                                         <span class="cuadre-subetiqueta">EFECTIVO CONTADO:</span>
                                         <span class="cuadre-valor-contado" id="corte-contado">$0.00</span>
                                     </div>
-                                    <div class="cuadre-col-info alinear-derecha">
-                                        <span class="cuadre-subetiqueta">ESTADO DEL CUADRE:</span>
-                                        <span class="metrica-valor badge-diferencia" id="corte-diferencia">$0.00</span>
+                                    <div class="cuadre-col-info alinear-derecha"
+                                        style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px;">
+                                        <div>
+                                            <span class="cuadre-subetiqueta">ESTADO DEL CUADRE:</span>
+                                            <span class="metrica-valor badge-diferencia"
+                                                id="corte-diferencia">$0.00</span>
+                                        </div>
+                                        <button type="button" id="btn-ajustar-corte"
+                                            class="btn-ajustar-corte admin-only" onclick="abrirModalEditarCorteActual()"
+                                            title="Corregir fondo de apertura o efectivo contado">
+                                            ✏️ Ajustar Corte
+                                        </button>
                                     </div>
                                 </div>
                             </div>
@@ -396,18 +421,6 @@
                                     onclick="cambiarTabCorte('turnos')">
                                     ⏱️ Jornadas de Caja <span class="badge-conteo-tab" id="badge-conteo-turnos">0</span>
                                 </button>
-                                <div class="grupo-acciones-tabs-corte">
-                                    <button type="button" class="btn-accion-tab-gasto" id="btn-corte-gasto"
-                                        onclick="abrirModalGasto()" title="Registrar un nuevo gasto de caja">
-                                        <span class="icono-gasto">💸</span>
-                                        <span>Registrar Gasto</span>
-                                    </button>
-                                    <button type="button" class="btn-accion-tab-cierre" id="btn-corte-cierre"
-                                        onclick="solicitarCierreTurno()" title="Realizar el arqueo y corte de caja (el turno se cierra automáticamente al guardar el corte)">
-                                        <span class="icono-cierre" id="icono-btn-corte-cierre">🧾</span>
-                                        <span id="lbl-btn-corte-cierre-texto">Realizar Corte</span>
-                                    </button>
-                                </div>
                             </div>
 
                             <!-- Contenedor 1: Tabla de Ventas -->
@@ -540,13 +553,17 @@
                     <div class="panel-cabecera">
                         <div>
                             <h2>Catálogo de Productos</h2>
-                            <p class="subtexto-cabecera-admin" style="font-size: 13px; color: var(--texto-secundario); margin-top: 4px;">Gestione los platillos, precios y categorías del menú</p>
+                            <p class="subtexto-cabecera-admin"
+                                style="font-size: 13px; color: var(--texto-secundario); margin-top: 4px;">Gestione los
+                                platillos, precios y categorías del menú</p>
                         </div>
                         <div class="acciones-cabecera-catalogo" style="display: flex; gap: 10px; align-items: center;">
-                            <button type="button" class="btn-accion-dorado" onclick="abrirModalGestionCategorias()" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; border-radius: 10px; font-weight: 800; font-size: 14px; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: #0f172a; border: none; cursor: pointer; box-shadow: 0 3px 10px rgba(245, 158, 11, 0.35);">
+                            <button type="button" class="btn-accion-dorado" onclick="abrirModalGestionCategorias()"
+                                style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; border-radius: 10px; font-weight: 800; font-size: 14px; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: #0f172a; border: none; cursor: pointer; box-shadow: 0 3px 10px rgba(245, 158, 11, 0.35);">
                                 <span>📁</span> Administrar Categorías
                             </button>
-                            <button type="button" class="btn-accion-verde" onclick="abrirModalProducto()">+ Nuevo Producto</button>
+                            <button type="button" class="btn-accion-verde" onclick="abrirModalProducto()">+ Nuevo
+                                Producto</button>
                         </div>
                     </div>
                     <div class="tabla-scroll">
@@ -832,7 +849,8 @@
                 ni diferencias.</p>
             <div class="modal-acciones">
                 <button type="button" class="btn-cancelar" onclick="cerrarModales()">Cancelar</button>
-                <button type="button" class="btn-modal-confirmar" id="btn-confirmar-cierre-ciego" onclick="confirmarCierreCiego()">Cerrar Caja y Salir</button>
+                <button type="button" class="btn-modal-confirmar" id="btn-confirmar-cierre-ciego"
+                    onclick="confirmarCierreCiego()">Cerrar Caja y Salir</button>
             </div>
         </div>
     </div>
@@ -844,7 +862,8 @@
             <div class="modal-cierre-admin-cabecera">
                 <div>
                     <h2>Arqueo y Corte de Caja</h2>
-                    <p class="subtitulo-cierre-admin">Auditoría de efectivo y cierre automático de turno de: <strong id="lbl-cierre-admin-cajero">--</strong></p>
+                    <p class="subtitulo-cierre-admin">Auditoría de efectivo y cierre automático de turno de: <strong
+                            id="lbl-cierre-admin-cajero">--</strong></p>
                 </div>
                 <button type="button" class="btn-cerrar-x" onclick="cerrarModales()">✕</button>
             </div>
@@ -871,10 +890,12 @@
 
             <!-- Captura de Efectivo Físico -->
             <div class="campo-form" style="margin-top: 16px;">
-                <label for="txt-efectivo-contado-admin" style="font-weight: 700; font-size: 14px; margin-bottom: 6px; display: block;">
+                <label for="txt-efectivo-contado-admin"
+                    style="font-weight: 700; font-size: 14px; margin-bottom: 6px; display: block;">
                     💵 Efectivo Físico Contado en Gaveta:
                 </label>
-                <input type="number" id="txt-efectivo-contado-admin" class="input-monto-grande" placeholder="$0.00" oninput="alEscribirContadoAdmin(this.value)">
+                <input type="number" id="txt-efectivo-contado-admin" class="input-monto-grande" placeholder="$0.00"
+                    oninput="alEscribirContadoAdmin(this.value)">
             </div>
 
             <!-- Botones Rápidos para Admin -->
@@ -895,7 +916,8 @@
 
             <!-- Checkbox de Impresión -->
             <div class="cierre-admin-opciones" style="margin-top: 14px;">
-                <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">
+                <label
+                    style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">
                     <input type="checkbox" id="chk-cierre-admin-imprimir" checked>
                     <span>🖨️ Imprimir ticket de corte térmico inmediatamente al confirmar</span>
                 </label>
@@ -903,7 +925,8 @@
 
             <div class="modal-acciones" style="margin-top: 20px;">
                 <button type="button" class="btn-cancelar" onclick="cerrarModales()">Cancelar</button>
-                <button type="button" class="btn-modal-confirmar btn-corte-admin-confirmar" id="btn-confirmar-cierre-admin" onclick="confirmarCierreAdministrativo()">
+                <button type="button" class="btn-modal-confirmar btn-corte-admin-confirmar"
+                    id="btn-confirmar-cierre-admin" onclick="confirmarCierreAdministrativo()">
                     <span class="btn-corte-icono">🧾</span>
                     <span>Guardar Corte de Caja</span>
                 </button>
@@ -960,7 +983,8 @@
             </div>
             <div class="modal-acciones" style="margin-top: 24px;">
                 <button type="button" class="btn-cancelar" onclick="cerrarModales()">Entendido</button>
-                <button type="button" class="btn-modal-confirmar btn-corte-alerta-24h admin-only" onclick="solicitarCierreTurno()">
+                <button type="button" class="btn-modal-confirmar btn-corte-alerta-24h admin-only"
+                    onclick="solicitarCierreTurno()">
                     <span class="btn-corte-icono">🧾</span>
                     <span>Realizar Corte de Caja</span>
                 </button>
@@ -1074,7 +1098,8 @@
             <div class="campo-form">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                     <label style="margin-bottom: 0;">Categoría:</label>
-                    <button type="button" onclick="abrirModalGestionCategorias()" style="background: none; border: none; color: var(--color-dorado); font-size: 12px; font-weight: 700; cursor: pointer; text-decoration: underline;">
+                    <button type="button" onclick="abrirModalGestionCategorias()"
+                        style="background: none; border: none; color: var(--color-dorado); font-size: 12px; font-weight: 700; cursor: pointer; text-decoration: underline;">
                         + Crear / Administrar Categorías
                     </button>
                 </div>
@@ -1100,14 +1125,20 @@
             <div style="font-size: 46px; margin-bottom: 8px;">🗑️</div>
             <h2 style="margin-bottom: 8px; color: #ef4444;">¿Eliminar Producto?</h2>
             <p style="font-size: 15px; margin-bottom: 12px;">
-                ¿Está seguro de que desea retirar del catálogo el producto <strong id="lbl-eliminar-producto-nombre" style="color: var(--color-dorado);">--</strong>?
+                ¿Está seguro de que desea retirar del catálogo el producto <strong id="lbl-eliminar-producto-nombre"
+                    style="color: var(--color-dorado);">--</strong>?
             </p>
-            <div style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 12px; margin-bottom: 20px; text-align: left; font-size: 13px; color: var(--color-texto-secundario); line-height: 1.4;">
-                🛡️ <strong>Historial protegido:</strong> El producto dejará de mostrarse en el catálogo y en la pantalla de cobro. Las ventas pasadas donde se vendió este producto conservarán todos sus datos, folios y totales intactos.
+            <div
+                style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 12px; margin-bottom: 20px; text-align: left; font-size: 13px; color: var(--color-texto-secundario); line-height: 1.4;">
+                🛡️ <strong>Historial protegido:</strong> El producto dejará de mostrarse en el catálogo y en la
+                pantalla de cobro. Las ventas pasadas donde se vendió este producto conservarán todos sus datos, folios
+                y totales intactos.
             </div>
             <div class="modal-acciones" style="justify-content: center; gap: 14px;">
                 <button type="button" class="btn-cancelar" onclick="cerrarModales()">Cancelar</button>
-                <button type="button" class="btn-modal-confirmar" id="btn-confirmar-eliminar-prod" style="background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); color: #fff;" onclick="confirmarEliminarProducto()">
+                <button type="button" class="btn-modal-confirmar" id="btn-confirmar-eliminar-prod"
+                    style="background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); color: #fff;"
+                    onclick="confirmarEliminarProducto()">
                     🗑️ Sí, Eliminar Producto
                 </button>
             </div>
@@ -1289,7 +1320,8 @@
                     <span class="modal-icono-categoria">📁</span>
                     <div>
                         <h2>Gestor de Categorías</h2>
-                        <span class="modal-subtitulo-categoria">Cree y organice las secciones del menú para agrupar sus productos</span>
+                        <span class="modal-subtitulo-categoria">Cree y organice las secciones del menú para agrupar sus
+                            productos</span>
                     </div>
                 </div>
                 <button type="button" class="btn-cerrar-x" onclick="cerrarModales()">✕</button>
@@ -1299,24 +1331,10 @@
             <div class="card-crear-categoria">
                 <h3 class="subtitulo-card-cat"><span>＋</span> Nueva Categoría</h3>
                 <div class="form-fila-crear-cat">
-                    <div class="campo-icono-cat">
-                        <label>Icono</label>
-                        <select id="txt-nueva-cat-icono" class="select-icono-cat">
-                            <option value="🍗">🍗 Pollo</option>
-                            <option value="📦">📦 Combo</option>
-                            <option value="🍟">🍟 Complemento</option>
-                            <option value="🌶️">🌶️ Salsa</option>
-                            <option value="🥤">🥤 Bebida</option>
-                            <option value="🥗">🥗 Ensalada</option>
-                            <option value="🌮">🌮 Antojito</option>
-                            <option value="🍨">🍨 Postre</option>
-                            <option value="🥖">🥖 Pan / Tortilla</option>
-                            <option value="🏷️">🏷️ General</option>
-                        </select>
-                    </div>
-                    <div class="campo-nombre-cat">
+                    <div class="campo-nombre-cat" style="flex: 1;">
                         <label>Nombre de la Categoría</label>
-                        <input type="text" id="txt-nueva-cat-nombre" class="input-moderno" placeholder="Ej. Postres, Especiales, Desayunos..." maxlength="30">
+                        <input type="text" id="txt-nueva-cat-nombre" class="input-moderno"
+                            placeholder="Ej. Postres, Especiales, Desayunos..." maxlength="30">
                     </div>
                     <button type="button" class="btn-agregar-categoria" onclick="guardarNuevaCategoria()">
                         <span>＋</span> Agregar
@@ -1327,14 +1345,14 @@
             <!-- Listado de Categorías Registradas -->
             <div class="bloque-lista-categorias">
                 <div class="cabecera-lista-cat">
-                    <span class="titulo-conteo-cat">Categorías Registradas (<span id="conteo-categorias-total">0</span>)</span>
+                    <span class="titulo-conteo-cat">Categorías Registradas (<span
+                            id="conteo-categorias-total">0</span>)</span>
                     <span class="hint-lista-cat">Disponibles en el mostrador y en alta de productos</span>
                 </div>
                 <div class="tabla-scroll-categorias">
                     <table class="tabla-moderna" id="tabla-gestion-categorias">
                         <thead>
                             <tr>
-                                <th style="width: 70px; text-align: center;">Icono</th>
                                 <th>Nombre</th>
                                 <th style="width: 140px; text-align: center;">Productos</th>
                                 <th style="width: 100px; text-align: center;">Acción</th>

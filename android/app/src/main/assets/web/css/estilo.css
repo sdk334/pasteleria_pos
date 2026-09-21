@@ -1156,21 +1156,70 @@ body, html {
     font-weight: 600;
 }
 
+.acciones-turno-activo-corte {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+}
+
+.btn-corte-banner-gasto {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: linear-gradient(135deg, #2a201b 0%, #1e1510 100%);
+    color: #f59e0b;
+    border: 1.5px solid #d97706;
+    border-radius: 10px;
+    padding: 13px 22px;
+    font-size: 15px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    transition: all 0.2s ease;
+    white-space: nowrap;
+    min-height: 48px;
+}
+
+.btn-corte-banner-gasto .icono-gasto {
+    font-size: 1.2em;
+}
+
+.btn-corte-banner-gasto:hover {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fbbf24;
+    border-color: #fbbf24;
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px rgba(245, 158, 11, 0.25);
+}
+
+.btn-corte-banner-gasto:active {
+    transform: scale(0.97);
+}
+
 .btn-corte-turno-cerrar {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    justify-content: center;
+    gap: 8px;
     background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
     color: #0f172a;
     border: none;
-    border-radius: 8px;
-    padding: 9px 18px;
-    font-size: 13px;
+    border-radius: 10px;
+    padding: 13px 26px;
+    font-size: 16px;
     font-weight: 800;
     cursor: pointer;
-    box-shadow: 0 3px 10px rgba(245, 158, 11, 0.35);
+    box-shadow: 0 4px 14px rgba(245, 158, 11, 0.4);
     transition: all 0.2s ease;
     white-space: nowrap;
+    min-height: 48px;
+}
+
+.btn-corte-turno-cerrar span:first-child {
+    font-size: 1.2em;
 }
 
 .btn-corte-turno-cerrar:active {
@@ -1181,6 +1230,37 @@ body, html {
     background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%) !important;
     color: #ffffff !important;
     box-shadow: 0 4px 15px rgba(239, 68, 68, 0.5) !important;
+}
+
+.btn-ajustar-corte {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: rgba(245, 158, 11, 0.15);
+    color: #fbbf24;
+    border: 1.5px solid #f59e0b;
+    border-radius: 8px;
+    padding: 7px 16px;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    margin-top: 6px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    transition: all 0.2s ease;
+    white-space: nowrap;
+}
+
+.btn-ajustar-corte:hover {
+    background: rgba(245, 158, 11, 0.28);
+    border-color: #fbbf24;
+    color: #ffffff;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(245, 158, 11, 0.25);
+}
+
+.btn-ajustar-corte:active {
+    transform: scale(0.97);
 }
 
 /* ====================================================
@@ -1395,4 +1475,39 @@ body, html {
 .chip-selector-turno .dot-consolidado {
     background: #f59e0b;
     box-shadow: 0 0 8px rgba(245, 158, 11, 0.6);
+}
+
+/* ====================================================
+   BOTONES DE ACCIÓN DE TICKET EN VENTAS REGISTRADAS
+   ==================================================== */
+.btn-ticket-pdf {
+    background: rgba(245, 158, 11, 0.12) !important;
+    border: 1px solid var(--color-dorado) !important;
+    color: var(--color-dorado) !important;
+    font-weight: 700 !important;
+    border-radius: 6px !important;
+    transition: all 0.2s ease !important;
+}
+
+.btn-ticket-pdf:hover {
+    background: rgba(245, 158, 11, 0.25) !important;
+    color: #ffffff !important;
+    border-color: #fbbf24 !important;
+    box-shadow: 0 2px 8px rgba(245, 158, 11, 0.3) !important;
+}
+
+.btn-ticket-imprimir {
+    background: rgba(59, 130, 246, 0.12) !important;
+    border: 1px solid #3b82f6 !important;
+    color: #60a5fa !important;
+    font-weight: 600 !important;
+    border-radius: 6px !important;
+    transition: all 0.2s ease !important;
+}
+
+.btn-ticket-imprimir:hover {
+    background: rgba(59, 130, 246, 0.25) !important;
+    color: #ffffff !important;
+    border-color: #60a5fa !important;
+    box-shadow: 0 2px 8px rgba(59, 130, 246, 0.3) !important;
 }

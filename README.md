@@ -1,5 +1,11 @@
 # Sistema POS para Pastelería & Repostería Fina — Documentación Integral y Manual Técnico
 
+**[Abrir demo de Pastelería POS](https://sdk334.github.io/portfolio-demos/try/pos/)**
+
+Entra con el PIN de cajero de demo **0000**, abre un turno con un monto de ejemplo y explora el catálogo. Agrega un producto y completa un cobro simulado, o registra un pedido con anticipo. La demo usa la interfaz de la app Android con un puente local de prueba.
+
+La versión completa integra Kotlin, SQLite y tickets ESC/POS. Para compilarla, abre `android/` en Android Studio y consulta los requisitos del manual.
+
 **Plataforma Objetivo:** Tablet Android (Samsung Galaxy Tab A7 Lite `SM-T220`, 3 GB RAM, Android 12-14) y Navegador Web  
 **Arquitectura:** Híbrida de Ultra-Bajo Consumo — Kotlin Nativo + WebView GPU-Accelerated (HTML5, CSS3, JavaScript ES6 Vanilla)  
 **Persistencia:** SQLite Local Nativo con transacciones ACID (`pasteleria_pos.db`)  

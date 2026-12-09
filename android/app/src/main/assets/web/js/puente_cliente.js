@@ -11,9 +11,7 @@ const Puente = {
         return new Promise((resolve, reject) => {
             try {
                 if (this.estaDisponible() && typeof window.PuenteAndroid[metodo] === 'function') {
-                    console.log(`[Puente] Invocando: ${metodo}`, JSON.stringify(args));
                     const resultadoStr = window.PuenteAndroid[metodo](...args);
-                    console.log(`[Puente] Retorno de ${metodo}:`, resultadoStr);
                     try {
                         const json = JSON.parse(resultadoStr);
                         resolve(json);
@@ -70,7 +68,36 @@ const Puente = {
                 { id: 18, nombre: 'Frappé Moka & Chantilly', categoria: 'Cafetería', precio: 68.0, disponible: 1, modificadores: '["Chocolate extra"]' }
             ];
         }
-        if (metodo === 'obtenerTurnoActivo') return { existe: false };
+        const turnoKey = 'pasteleria_turno_mock';
+        if (metodo === 'obtenerTurnoActivo') {
+            return JSON.parse(localStorage.getItem(turnoKey)) || { existe: false };
+        }
+        if (metodo === 'abrirTurno') {
+            const monto = Number(args[0]);
+            if (!Number.isFinite(monto) || monto < 0) {
+                return { exito: false, mensaje: 'Monto inicial inválido.' };
+            }
+            if (localStorage.getItem(turnoKey)) {
+                return { exito: false, mensaje: 'Ya existe un turno abierto.' };
+            }
+            const fechaApertura = new Date().toISOString();
+            const turno = { existe: true, id: Date.now(), fechaApertura, montoApertura: monto };
+            localStorage.setItem(turnoKey, JSON.stringify(turno));
+            return { exito: true, mensaje: 'Turno de demostración abierto.' };
+        }
+        if (metodo === 'cerrarTurnoCiego' || metodo === 'cerrarTurnoAdministrativo') {
+            localStorage.removeItem(turnoKey);
+            return { exito: true, mensaje: 'Turno de demostración cerrado.' };
+        }
+        if (metodo === 'registrarVenta') {
+            if (!localStorage.getItem(turnoKey)) {
+                return { exito: false, mensaje: 'Abre un turno antes de cobrar.' };
+            }
+            const folioKey = 'pasteleria_folio_venta_mock';
+            const folio = (Number(localStorage.getItem(folioKey)) || 0) + 1;
+            localStorage.setItem(folioKey, String(folio));
+            return { exito: true, impreso: true, folio };
+        }
         if (metodo === 'obtenerListaTurnos' || metodo === 'obtenerListaTurnosDia') return [];
         if (metodo === 'obtenerCorteTurno' || metodo === 'obtenerCorteConsolidadoDia') {
             return {

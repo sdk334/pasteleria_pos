@@ -1,5 +1,10 @@
 @echo off
-set "JAVA_HOME=C:\Program Files\Android\Android Studio\jbr"
-set "PATH=%JAVA_HOME%\bin;%PATH%"
-set "ANDROID_HOME=C:\Users\sdk\AppData\Local\Android\Sdk"
-call "C:\Users\sdk\.gradle\wrapper\dists\gradle-9.4.1-bin\arn2x92ynaizyzdaamcbpbhtj\gradle-9.4.1\bin\gradle.bat" %*
+setlocal
+if not defined ANDROID_HOME if not defined ANDROID_SDK_ROOT if exist "%LOCALAPPDATA%\Android\Sdk" set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
+
+if "%~1"=="" (
+    call "%~dp0gradlew.bat" -p "%~dp0." :app:assembleDebug
+) else (
+    call "%~dp0gradlew.bat" -p "%~dp0." %*
+)
+exit /b %errorlevel%

@@ -59,43 +59,44 @@ La versión completa integra Kotlin, SQLite y tickets ESC/POS. Para compilarla, 
 - **Dispositivo Físico:** Tablet Android 8" (probado en Samsung Galaxy Tab A7 Lite `SM-T220`, 3 GB RAM, Android 14) con depuración USB activada.
 - **Sistema Operativo de Desarrollo:** Windows 10/11 x64.
 - **Java:** OpenJDK 21 (incluido en Android Studio en `C:\Program Files\Android\Android Studio\jbr`).
-- **Android SDK:** Localizado en `C:\Users\sdk\AppData\Local\Android\Sdk`.
-- **Herramientas de Plataforma:** ADB en `C:\Users\sdk\AppData\Local\Android\Sdk\platform-tools\adb.exe`.
+- **Android SDK:** Plataforma Android 36.1. Configura `ANDROID_HOME` con la ubicación que muestra Android Studio.
+- **Herramientas de Plataforma:** Instala Android SDK Platform-Tools desde el SDK Manager.
 
 ### 1.2 Comandos de Compilación y Despliegue ADB
 
 #### 1. Verificar Conexión de la Tablet
+Define primero `ANDROID_HOME` con la ruta de tu SDK de Android.
 ```powershell
-& "C:\Users\sdk\AppData\Local\Android\Sdk\platform-tools\adb.exe" devices
+& "$env:ANDROID_HOME\platform-tools\adb.exe" devices
 ```
 *Respuesta esperada:*
 ```text
 List of devices attached
-R9JRB091T1J    device
+SERIE_DEL_DISPOSITIVO    device
 ```
 
 #### 2. Compilar el Proyecto Android (Debug APK)
 Desde la raíz del subproyecto Android (`android/`):
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-$env:ANDROID_HOME = "C:\Users\sdk\AppData\Local\Android\Sdk"
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 .\gradlew.bat assembleDebug
 ```
 *O ejecutando directamente el script de automatización:* `android\compilar.bat`.
 
 #### 3. Instalar APK en la Tablet
 ```powershell
-& "C:\Users\sdk\AppData\Local\Android\Sdk\platform-tools\adb.exe" install -r app\build\outputs\apk\debug\app-debug.apk
+& "$env:ANDROID_HOME\platform-tools\adb.exe" install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
 #### 4. Ejecutar la Aplicación en la Tablet
 ```powershell
-& "C:\Users\sdk\AppData\Local\Android\Sdk\platform-tools\adb.exe" shell am start -n com.rosticeria.pos/.MainActivity
+& "$env:ANDROID_HOME\platform-tools\adb.exe" shell am start -n com.rosticeria.pos/.MainActivity
 ```
 
 #### 5. Monitoreo de Logs en Vivo
 ```powershell
-& "C:\Users\sdk\AppData\Local\Android\Sdk\platform-tools\adb.exe" logcat -s "RosticeriaPOS:*"
+& "$env:ANDROID_HOME\platform-tools\adb.exe" logcat -s "RosticeriaPOS:*"
 ```
 
 ### 1.3 Credenciales Iniciales de Acceso

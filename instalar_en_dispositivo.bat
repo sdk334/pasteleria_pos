@@ -76,11 +76,7 @@ if defined ANDROID_HOME (
 
 REM 4. Ubicar Gradle
 set "GRADLE_BAT="
-if exist "C:\Users\sdk\.gradle\wrapper\dists\gradle-9.4.1-bin\arn2x92ynaizyzdaamcbpbhtj\gradle-9.4.1\bin\gradle.bat" (
-    set "GRADLE_BAT=C:\Users\sdk\.gradle\wrapper\dists\gradle-9.4.1-bin\arn2x92ynaizyzdaamcbpbhtj\gradle-9.4.1\bin\gradle.bat"
-) else if exist "!ANDROID_DIR!\compilar.bat" (
-    set "GRADLE_BAT=!ANDROID_DIR!\compilar.bat"
-) else if exist "!ANDROID_DIR!\gradlew.bat" (
+if exist "!ANDROID_DIR!\gradlew.bat" (
     set "GRADLE_BAT=!ANDROID_DIR!\gradlew.bat"
 )
 
